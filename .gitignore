@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+desktop.ini
+.venv/
+venv/
+*.log
+*.dwl
+*.dwl2
+*.bak
+*.dwg
+*.dxf
+~$*
+Thumbs.db
+.vscode/
+.idea/
+!examples/*.dwg
