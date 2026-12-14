@@ -1,7 +1,18 @@
 # BC-autocad — AutoCAD MCP 서버 · BC v1.0.0
 
+[![Release](https://img.shields.io/github/v/release/bucho0110/BC-autocad)](https://github.com/bucho0110/BC-autocad/releases/latest)
+[![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D6)](#1-설치-전-확인-사용자ai-공통)
+[![AutoCAD 2021+](https://img.shields.io/badge/AutoCAD-2021%2B-E51050)](#1-설치-전-확인-사용자ai-공통)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB)](https://www.python.org/downloads/)
+[![MCP server](https://img.shields.io/badge/MCP-server-1F6FEB)](https://modelcontextprotocol.io)
+[![License: BUCHO Free-of-Charge Public License](https://img.shields.io/badge/license-BUCHO%20Free--of--Charge-lightgrey)](LICENSE)
+
+**한국어** | [English](README.en.md)
+
 **AutoCAD**를 AI 에이전트(Claude Code·안티그래비티·Codex)에서 자연어로 제어할 수 있도록 지원하는 MCP 서버입니다.
 AI 연동 없이 AutoCAD에서 직접 실행할 수 있는 **BC 명령 94개**(전용 명령 — 토목: EL·지형·종단·횡단·좌표·측점·사면·하천 횡단 / 도면 작업: 수량·면적·구적, CAD 표↔Excel, 도면 정리, 문자 편집, 철근 재료표·철근 검사, 레이어, 계산기, 여러 도면 불러오기, 다중 플롯, 도곽 문자 Excel·도면 목록표)도 함께 제공합니다.
+
+> 업무에 유용하게 사용하셨다면 저장소에 **Star**를 눌러 주십시오. 다른 사용자가 이 저장소를 찾는 데 도움이 됩니다.
 
 ## 빠른 설치: AI 에이전트에게 요청하기
 
