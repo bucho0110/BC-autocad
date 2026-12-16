@@ -151,6 +151,11 @@ Each drawing or editing call is one UNDO step. IntelliCAD-based CAD (`Icad.Appli
 
 To report a problem, open an [Issue](https://github.com/bucho0110/BC-autocad/issues). If you use an AI agent, ask it to run `bug_report` (or "make a BC-autocad bug report"), review the output, and attach it.
 
+## Glama listing
+
+BC-autocad is listed on [Glama](https://glama.ai/mcp/servers/bucho0110/BC-autocad), an MCP server directory. Before installing, you can browse all 70 MCP tools and their parameters and check Glama's inspection scores.
+Glama's [MCP Inspector](https://glama.ai/mcp/inspector) can connect to the server, list its tools, and run the few tools that do not need AutoCAD, such as `guide` and `skill_list`. The drawing tools require a running AutoCAD instance on Windows, so install BC-autocad locally to use them.
+
 ## Development
 
 File layout, tests, and AutoCAD verification notes: [docs/개발노트.md](docs/개발노트.md) (Korean).
