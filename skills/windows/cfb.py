@@ -17,7 +17,7 @@ from skills.common import settings as S
 from skills.common import ui
 from skills.common import vprof as V
 from skills.common import xsec as XS
-from skills.windows.dcs import DIST_EL, FORMS
+from skills.windows.dcs import DIST_EL, FORMS, by_dist
 from checks import lisp_quote as ls  # src: LISP 문자열 이스케이프(역슬래시·따옴표)
 
 CMD = "CFB"
@@ -42,7 +42,7 @@ DEFAULTS = {k: d for k, _l, _t, d, _c in FIELDS}
 
 def section_points(verts, cx, to_el, uh):
     """지반선 정점 [(x, y)] → [(중심 기준 거리, EL)] (거리 순)."""
-    return sorted(((x - cx) / uh, to_el(y)) for x, y in verts)
+    return by_dist(((x - cx) / uh, to_el(y)) for x, y in verts)
 
 
 def to_rows(secs, cfg):

@@ -35,6 +35,15 @@ FIELDS = [
 DEFAULTS = {k: d for k, _l, _t, d, _c in FIELDS}
 
 
+def _cell(v):
+    """엑셀 칸 값 → 표기 글자(3.0 → '3', 빈칸 → '')."""
+    if v is None or v == "":
+        return ""
+    if isinstance(v, float) and v == int(v):
+        return "%d" % v
+    return str(v)
+
+
 def _q(s):
     """LISP 문자열 리터럴 안에 넣을 값(역슬래시·따옴표 이스케이프,)."""
     from checks import lisp_quote
@@ -50,7 +59,7 @@ def items_from_rows(rows, cfg):
         if d is None or el is None:
             continue
         lab = r[0] if isinstance(r[0], str) else C.fmt(float(r[0]), 3)
-        out.append((d, el, _q(lab), _q(r[2] or ""), _q(r[3] or "")))
+        out.append((d, el, _q(lab), _q(_cell(r[2])), _q(_cell(r[3]))))
     return out
 
 

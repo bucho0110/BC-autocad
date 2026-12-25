@@ -5,17 +5,20 @@ import asyncio
 import contextvars
 import functools
 import importlib
+import inspect
 import json
 import logging
 import math
 import os
 import sys
 from logging.handlers import RotatingFileHandler
+from typing import Annotated
 
 import pywintypes
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
+from pydantic import Field
 
 _SRC = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_SRC)
@@ -182,6 +185,158 @@ def _hints(name):
 
 _CUR_TOOL = contextvars.ContextVar("bc_tool", default="")  # 지금 도는 도구 이름(_com의 재실행 판단용)
 
+# 인자 설명(MCP 입력 스키마의 description). 여러 도구가 같은 뜻으로 쓰는 인자는 _ARG_DOC에 한 번만 적고,
+# 도구마다 뜻이 다른 인자는 _ARG_DOC_BY_TOOL에 적는다. 모든 인자에 설명이 있는지는 tests/test_tool_docs.py가 확인한다.
+_ARG_DOC = {
+    "layer": "레이어 이름(없으면 만든다, 비우면 현재 레이어)",
+    "color": "ACI 색 0~256(0=블록 따름, 256=레이어 따름, 비우면 레이어 색)",
+    "rgb": '트루컬러 "R,G,B"(각 0~255, color보다 우선)',
+    "linetype": "선종류 이름(예 DASHED, 도면에 없으면 .lin에서 불러온다)",
+    "lineweight": "선굵기 1/100 mm 표준값(예 25, -1=레이어·-2=블록·-3=기본값)",
+    "space": '그릴 공간("model" 기본, 또는 배치 탭 이름)',
+    "handle": "대상 개체 핸들(16진 문자열)",
+    "handles": '개체 핸들 배열 1~5000개(예 ["1A0","1A1"], 하나여도 배열로)',
+    "limit": "이번에 받을 최대 개수(1~10000)",
+    "start": "건너뛸 개수(0부터, 응답이 more=true면 next_start)",
+    "window": "[x1,y1,x2,y2] 사각 영역(외곽이 걸치거나 들어가면 포함, 비우면 전체)",
+    "type": '개체 종류, 쉼표로 여러 개(예 "LINE,LWPOLYLINE", TEXT·MTEXT·INSERT). 비우면 전부',
+    "point": "삽입점 [x,y] 또는 [x,y,z](도면 단위)",
+    "center": "중심점 [x,y] 또는 [x,y,z]",
+    "radius": "반지름(도면 단위, 0보다 큼)",
+    "text": "넣을 글자",
+    "height": "문자 높이(도면 단위, 0보다 큼)",
+    "rotation": "회전각(°, 반시계 +)",
+    "style": "문자 스타일 이름(get_text_styles·set_text_style). 비우면 현재 스타일. 한글은 korean_ok 스타일",
+    "delta": "이동량 [dx,dy] 또는 [dx,dy,dz](도면 단위)",
+    "base": "기준점 [x,y] 또는 [x,y,z]",
+    "corner1": "사각 영역의 한 모서리 [x,y]",
+    "corner2": "corner1의 대각선 반대 모서리 [x,y]",
+    "name": "이름",
+    "timeout_s": "제한 시간(초)",
+}
+
+_ARG_DOC_BY_TOOL = {
+    "guide": {"topic": "drawing(작도 순서, 기본) | commands(BC 명령 쓰는 법) | reading(읽기 도구 고르기) | all"},
+    "activate_document": {"name": "도면 이름이나 경로의 일부(대소문자 무시). list_documents의 name"},
+    "open_drawing": {"path": "열 .dwg 파일의 전체 경로", "read_only": "true면 읽기 전용으로 연다"},
+    "save_drawing": {"path": "비우면 원래 파일에 저장. 경로(.dwg·.dxf)를 주면 다른 이름으로 저장"},
+    "close_drawing": {"save": "true(기본)면 저장하고 닫는다. false면 변경을 버린다"},
+    "set_layer": {
+        "name": "만들거나 고칠 레이어 이름", "color": "레이어 ACI 색 1~255",
+        "rgb": '레이어 트루컬러 "R,G,B"(color보다 우선)', "on": "켜기(true)·끄기(false)",
+        "frozen": "동결(true)·해제(false)", "locked": "잠금(true)·해제(false)", "linetype": "레이어 선종류 이름",
+        "lineweight": "레이어 선굵기(1/100 mm 표준값, -3=기본값)"},
+    "set_active_layer": {"name": "현재 레이어로 둘 기존 레이어 이름"},
+    "get_entities": {"layer": "레이어 이름(정확히 일치, 패턴 아님). 비우면 전부",
+                     "space": '"model"(기본), 배치 이름, 또는 "all"(모든 공간)'},
+    "find_entities": {
+        "layer": "레이어 이름 패턴(와일드카드 *·?·# 등, 예 \"C-*\". 특수문자가 든 정확한 이름은 get_entities). 비우면 전부",
+        "text": "TEXT·MTEXT·ATTDEF 내용 패턴(와일드카드 전체 일치, 포함은 \"*글자*\", 대소문자 무시). 주면 문자 개체만 고른다",
+        "color": "ACI 색 번호로 거르기(0~256)", "space": '"model"(기본), 배치 이름, 또는 "all"',
+        "detail": "full(기본, 외곽·삽입점·문자 포함) | brief(핸들·종류·레이어만, 가볍다)"},
+    "count_entities": {"layer": "레이어 이름(정확히 일치). 비우면 전부", "space": '"model"(기본), 배치 이름, 또는 "all"'},
+    "find_text": {"text": "찾을 글자(그대로 포함 여부, 패턴 아님, 대소문자 무시)",
+                  "space": '"model"(기본), 배치 이름, 또는 "all"'},
+    "get_geometry": {"vertex_start": "폴리선 꼭짓점(스플라인 제어점)을 몇 번째(0부터)부터 줄지. 잘리면 응답의 next_vertex_start",
+                     "max_vertices": "개체 하나에서 돌려줄 최대 꼭짓점(제어점) 수(1~3000)"},
+    "get_xrefs": {"max_refs": "XREF마다 돌려줄 삽입 위치의 최대 개수"},
+    "get_layouts": {"viewports": "true(기본)면 배치마다 뷰포트(축척·모형 범위·동결 레이어)를 함께 준다",
+                    "max_frozen": "뷰포트마다 돌려줄 VP 동결 레이어 이름의 최대 개수",
+                    "limit": "이번에 받을 뷰포트(items) 최대 개수(1~5000, viewports=true일 때만)",
+                    "start": "건너뛸 뷰포트 수(0부터, viewports=true일 때만. more=true면 next_start)"},
+    "find_text_overlaps": {
+        "layer": "이 레이어(정확히 일치)의 문자만 본다. 비우면 전부",
+        "min_ratio": "겹친 넓이 ÷ 작은 문자 넓이가 이 값(0~1) 이상인 쌍만. 0이면 조금이라도 겹치면(변만 맞닿은 것은 제외)",
+        "limit": "이번에 받을 최대 개수(1~5000)",
+        "include_hidden": "true면 꺼지거나 동결된 레이어의 문자도 본다",
+        "space": '"model"(기본), 배치 이름, 또는 "all"(배치끼리는 비교하지 않음)'},
+    "create_line": {"start": "시작점 [x,y] 또는 [x,y,z]", "end": "끝점 [x,y] 또는 [x,y,z]"},
+    "create_polyline": {"points": "꼭짓점 목록 [[x,y],...] 2개 이상(JSON 글자도 됨)",
+                        "closed": "true면 마지막 점과 첫 점을 이어 닫는다"},
+    "create_arc": {"start_angle": "시작각(°, x축 +방향이 0, 반시계 +)", "end_angle": "끝각(°). 시작각에서 반시계로 여기까지"},
+    "create_ellipse": {"major_end": "중심에서 장축 끝까지의 벡터 [dx,dy]", "ratio": "단축 ÷ 장축, 0보다 크고 1 이하"},
+    "create_text": {"point": "삽입점 [x,y] 또는 [x,y,z]. align을 주면 그 정렬 기준점", "rotation": "문자 회전각(°, 반시계 +)",
+                    "align": "정렬 TL·TC·TR·ML·MC·MR·BL·BC·BR·L·C·R·M. 비우면 왼쪽 아래(기준선) 기준"},
+    "create_mtext": {"text": "넣을 글자. 줄바꿈은 \\P", "point": "삽입점 [x,y] 또는 [x,y,z](attach 기준)",
+                     "width": "줄바꿈 폭(도면 단위). 0이면 폭 제한 없음", "attach": "붙임점 TL~BR 9가지. 비우면 TL"},
+    "set_text_style": {"name": "만들거나 고칠 문자 스타일 이름", "typeface": '트루타입 글꼴 이름(예 "맑은 고딕")',
+                       "font_file": 'SHX 글꼴 파일(예 "romans.shx"). typeface와 함께 쓰지 않는다',
+                       "bigfont_file": 'SHX 큰 글꼴 파일(한글은 "whgtxt.shx")'},
+    "create_hatch": {"pattern": '해치 패턴 이름(예 SOLID 기본, ANSI31, AR-CONC, EARTH)',
+                     "pattern_scale": "패턴 축척(0보다 큼)",
+                     "boundary": "경계 점 목록 [[x,y],...] 3개 이상. boundary_handles와 둘 중 하나만",
+                     "boundary_handles": "경계가 될 닫힌 개체의 핸들 배열. 첫째가 바깥, 나머지는 구멍",
+                     "space": '그릴 공간("model" 기본 또는 배치 이름). boundary일 때만 쓰고, boundary_handles는 경계 개체의 공간을 따른다'},
+    "create_dimension": {
+        "p1": "첫째 치수 기준점 [x,y]", "p2": "둘째 치수 기준점 [x,y]",
+        "line_at": "치수선이 지날 점 [x,y]. 한쪽을 null로 두면 그 축은 가운데. 비우면 자동으로 조금 띄운다",
+        "kind": "aligned(두 점 방향, 기본) | horizontal | vertical | rotated(angle 방향)",
+        "angle": "kind=rotated일 때 치수선 각도(°)", "dimscale": "치수 전체 축척(DIMSCALE). 비우면 도면 설정",
+        "text_height": "치수 문자 높이(도면 단위). 비우면 치수 스타일 값"},
+    "create_leader": {"points": "지시선 꺾임점 [[x,y],...] 2개 이상. 첫 점에 화살표, 마지막 점에 문자",
+                      "text": "지시선 끝에 붙일 글자", "text_height": "문자 높이(도면 단위)",
+                      "arrow_size": "화살표 크기(도면 단위). 비우면 text_height와 같게"},
+    "create_line_batch": {"lines": "선 목록 [[x1,y1,x2,y2],...] 1~1000개(JSON 글자도 됨)",
+                          "match_handle": "이 개체의 레이어·공간을 따른다. 비우면 layer·space 인자대로"},
+    "create_block": {"name": "만들 블록 이름", "base": "블록 기준점 [x,y]"},
+    "insert_block": {"name": "블록 이름 또는 .dwg 파일 경로(파일이면 같은 이름 블록 정의를 덮어쓴다)",
+                     "scale": "축척. 숫자 하나 또는 [x,y,z], 0은 안 됨"},
+    "set_block_attribute": {"tag": "속성 태그(대소문자 무시, get_block_attributes로 확인)", "value": "새 값"},
+    "modify_entity": {
+        "layer": "옮길 레이어 이름(없으면 만든다)", "color": "새 ACI 색 0~256",
+        "rgb": '새 트루컬러 "R,G,B"(color보다 우선)', "linetype": "새 선종류",
+        "lineweight": "새 선굵기(1/100 mm 표준값, -1=레이어·-2=블록·-3=기본값)", "visible": "보이기(true)·숨기기(false)",
+        "text": "문자 개체의 새 내용", "height": "문자 개체의 새 높이",
+        "rotation": "문자·블록 참조의 새 회전각(°, 절대값). 다른 개체는 rotate_entity"},
+    "copy_entity": {"delta": "사본을 둘 이동량 [dx,dy] 또는 [dx,dy,dz]. 기본 [0,0]은 제자리 사본"},
+    "copy_entities": {"delta": "사본을 둘 이동량 [dx,dy] 또는 [dx,dy,dz]. 기본 [0,0]은 제자리 사본"},
+    "rotate_entity": {"base": "회전 중심 [x,y]", "angle": "회전각(°, 반시계 +)"},
+    "scale_entity": {"base": "축척 기준점 [x,y]", "factor": "배율(0보다 큼, 2=두 배)"},
+    "mirror_entity": {"axis_p1": "대칭축 첫 점 [x,y]", "axis_p2": "대칭축 둘째 점 [x,y]",
+                      "keep_source": "true(기본)면 원본을 남긴다. false면 원본을 지운다(사용자 확인 뒤)"},
+    "offset_entity": {"distance": "띄울 거리(도면 단위, 0 아님). 부호를 바꾸면 반대쪽에 생긴다"},
+    "array_linear": {"rows": "행 수(rows×columns는 2~5000)", "columns": "열 수(rows×columns는 2~5000)",
+                     "row_gap": "행 간격 = y 방향 거리(음수면 아래로, rows≥2면 0 아님)",
+                     "column_gap": "열 간격 = x 방향 거리(음수면 왼쪽으로, columns≥2면 0 아님)"},
+    "array_polar": {"center": "배열 중심 [x,y]", "count": "원본을 포함한 개수(2~5000)",
+                    "fill_angle": "펼칠 각(°, -360~360, 0 아님, 음수면 시계 방향)",
+                    "rotate_items": "true(기본)면 사본도 배열 각만큼 함께 회전한다. false면 위치만 옮긴다"},
+    "undo": {"steps": "되돌릴 단계 수(1 이상)"},
+    "run_lisp": {"code": "실행할 AutoLISP 코드. (command …)·사용자 입력 함수·파일 load는 거절된다",
+                 "timeout_s": "제한 시간(초, 1~600)"},
+    "send_command": {"expr": '평가할 LISP 식 하나, 예 "(getvar \\"DIMSCALE\\")". 결과는 out'},
+    "cancel_command": {"force": "이 서버 작업이 없어도 ESC를 보낸다. 사용자가 직접 끊어 달라고 했을 때만 true"},
+    "capture_view": {"png_path": "저장할 .png 경로(같은 경로면 덮어쓴다). 비우면 임시 폴더에 새 이름으로"},
+    "build_drawing_background": {
+        "code": "실행할 AutoLISP 코드. 결과 줄은 (mcp-out \"...\")·(mcp-row (list ...))로 쓴다",
+        "output_path": "결과를 저장할 .dwg 경로(폴더가 있어야 함)",
+        "base_drawing": "바탕으로 열 .dwg 경로. 원본은 그대로 두고 결과만 output_path에. 비우면 빈 도면",
+        "overwrite": "true면 이미 있는 output_path를 덮어쓴다", "use_skills": "true(기본)면 BC 명령 LISP 함수를 먼저 불러 둔다",
+        "timeout_s": "제한 시간(초, 0 초과 3600 이하)", "preview": "true(기본)면 모형 공간 전체 PNG 미리보기 경로를 함께 준다"},
+    "skill_list": {"command": "BC 명령 이름(BC 접두어 없이, 예 XY·DSTA). 비우면 94개 목록, 주면 그 명령의 설정 키·기본값·run_args"},
+    "skill_open": {"command": "설정 창을 띄울 BC 명령 이름(BC 접두어 없이, 예 XY·DSTA)"},
+    "skill_run": {"command": "실행할 BC 명령 이름(BC 접두어 없이, 예 XY·DSTA)",
+                  "args": 'JSON 객체(또는 그 글자). 예 {"settings":{"좌표":"수학"}}. 키는 skill_list(command)의 settings·run_args, 저장값을 쓸 때만 최상위에 "use_saved": true',
+                  "timeout": "제한 시간(초, 30 이상). MPL은 기본값이면 1800초"},
+    "bug_report": {"problem": "사용자가 겪은 문제를 한두 문장으로", "command": "실패한 도구나 BC 명령 이름",
+                   "error_text": "받은 오류 문구 그대로", "log_lines": "보고서에 붙일 최근 로그 줄 수(5~200)"},
+}
+
+
+def _arg_doc(tool, arg):
+    return _ARG_DOC_BY_TOOL.get(tool, {}).get(arg) or _ARG_DOC.get(arg)
+
+
+def _documented(fn):
+    """인자마다 설명을 붙인 시그니처. FastMCP는 inspect.signature로 입력 스키마를 만들므로
+    Annotated[원래 형, Field(description=...)]로 바꿔 두면 스키마의 description이 된다."""
+    sig = inspect.signature(fn)
+    params = []
+    for p in sig.parameters.values():
+        doc = _arg_doc(fn.__name__, p.name)
+        params.append(p.replace(annotation=Annotated[p.annotation, Field(description=doc)]) if doc else p)
+    return sig.replace(parameters=params)
+
 
 def _tool(fn):
     """도구 함수를 FastMCP에 올린다. 결과는 JSON 객체 글자, 오류는 ToolError."""
@@ -201,6 +356,7 @@ def _tool(fn):
             raise ToolError(_say(exc)) from exc
         return _dump(res)
 
+    wrapper.__signature__ = _documented(fn)
     mcp.tool(structured_output=False, annotations=_hints(fn.__name__))(wrapper)
     return wrapper
 
@@ -312,7 +468,7 @@ def _lisp_checks(code, label):
 
 @_tool
 async def ping() -> dict:
-    """연결이 되는지 가장 가볍게 확인한다. version과 활성 도면 이름이 온다."""
+    """AutoCAD 연결을 가장 가볍게 확인한다. 도면은 바꾸지 않는다. 연결된 CAD의 version과 활성 도면 이름을 돌려준다."""
     return await _com(link.ping, wait_s=W_INFO)
 
 
@@ -366,7 +522,7 @@ async def _update_notice():
 
 @_tool
 async def guide(topic: str = "drawing") -> dict:
-    """작업 전에 읽는 사용 요령. topic = drawing | commands | reading | all."""
+    """작업 전에 읽는 사용 요령(작도 순서·BC 명령 쓰는 법·읽기 도구 고르기)을 글자로 돌려준다. reading이 아니면 BC 명령 94개 목록도 붙는다. 새 버전이 있으면 그 소식도 붙는다."""
     key = (topic or "drawing").strip().lower()
     if key == "all":
         text = "\n".join(_GUIDE[k] for k in ("drawing", "commands", "reading"))
@@ -385,13 +541,13 @@ async def guide(topic: str = "drawing") -> dict:
 
 @_tool
 async def get_cad_info() -> dict:
-    """붙은 AutoCAD의 제품 이름·버전과 활성 도면 경로를 알려 준다."""
+    """연결된 CAD의 제품 이름·버전과 활성 도면 경로를 돌려준다. AutoCAD인지 IntelliCAD 계열인지 확인할 때."""
     return await _com(link.cad_info, wait_s=W_INFO)
 
 
 @_tool
 async def health_check() -> dict:
-    """도구가 계속 거절되거나 멈춘 듯할 때 원인을 진단한다(대화창, 포커스, 진행 중 작업)."""
+    """도구가 계속 거절되거나 멈춘 듯할 때 원인을 진단한다. 앞에 뜬 대화창, 입력 포커스, 이 서버가 돌리는 작업과 경과 시간, 다음 행동 hint를 돌려준다."""
     cur = link.worker.now()
     hw = link.main_window()
     if cur and cur["seconds"] > link.worker.FAST_FAIL_S:
@@ -417,13 +573,13 @@ async def health_check() -> dict:
 
 @_tool
 async def list_documents() -> dict:
-    """지금 열린 도면 목록과 어느 것이 활성인지 보여 준다."""
+    """지금 열린 도면 목록과 어느 것이 활성인지 돌려준다. 도면이 둘 이상이면 activate_document 전에 본다."""
     return await _com(link.list_docs, wait_s=W_INFO)
 
 
 @_tool
 async def activate_document(name: str) -> dict:
-    """작업 대상 도면을 바꾼다. name은 도면 이름이나 경로의 일부(대소문자 무시)."""
+    """작업 대상 도면을 바꾼다(그 탭을 활성으로). 이후 도구는 이 도면을 다룬다. 핸들은 도면마다 다르므로 바꾼 뒤에는 다시 조회한다."""
     if not isinstance(name, str) or not name.strip():
         raise ValueError("name에 도면 이름을 주세요. list_documents로 확인할 수 있습니다.")
     return await _com(link.activate, name, wait_s=60.0)
@@ -431,7 +587,7 @@ async def activate_document(name: str) -> dict:
 
 @_tool
 async def open_drawing(path: str, read_only: bool = False) -> dict:
-    """DWG 파일을 연다. 같은 파일이 이미 열려 있으면 새로 열지 않고 그 탭으로 옮긴다."""
+    """DWG 파일을 열어 활성으로 둔다. 같은 파일이 이미 열려 있으면 새로 열지 않고 그 탭으로 옮긴다."""
     if not isinstance(path, str) or not path.strip():
         raise ValueError("path에 열 도면 파일 경로를 주세요.")
     return await _com(link.open_dwg, path.strip(), bool(read_only), wait_s=W_FILE)
@@ -439,25 +595,25 @@ async def open_drawing(path: str, read_only: bool = False) -> dict:
 
 @_tool
 async def save_drawing(path: str = "") -> dict:
-    """활성 도면을 저장한다. path가 비면 원래 파일에, 있으면 그 .dwg/.dxf로."""
+    """활성 도면을 저장한다. path를 주면 다른 이름으로 저장한다. 사용자가 연 도면은 시킨 경우에만."""
     return await _com(link.save, (path or "").strip(), wait_s=W_FILE)
 
 
 @_tool
 async def close_drawing(save: bool = True) -> dict:
-    """활성 도면을 닫는다. save=false면 변경을 버린다."""
+    """활성 도면을 닫는다. 사용자가 연 도면은 시킨 경우에만 쓴다(save=false면 변경을 버린다)."""
     return await _com(link.close, bool(save), wait_s=W_FILE)
 
 
 @_tool
 async def new_drawing() -> dict:
-    """빈 도면 하나를 새로 열어 활성으로 둔다."""
+    """빈 도면 하나를 새로 열어 활성으로 둔다. 시험·연습 작도는 사용자 도면 대신 여기서 한다."""
     return await _com(link.new_doc, wait_s=W_FILE)
 
 
 @_tool
 async def get_drawing_info() -> dict:
-    """활성 도면의 경로, 저장 상태, 범위, 현재 레이어, 단위 등 요약."""
+    """활성 도면의 경로, 저장 상태, 도면 범위, 현재 레이어, 단위 등 요약을 돌려준다."""
     return await _com(link.drawing_info, wait_s=W_INFO)
 
 
@@ -465,7 +621,7 @@ async def get_drawing_info() -> dict:
 
 @_tool
 async def get_layers() -> dict:
-    """레이어별 켬·동결·잠금·색·선종류·선굵기 목록."""
+    """모든 레이어의 이름과 켬·동결·잠금 상태, 색, 선종류, 선굵기를 돌려준다. 레이어를 바꾸려면 set_layer."""
     return await _com(link.layers, wait_s=W_DEFAULT)
 
 
@@ -473,7 +629,7 @@ async def get_layers() -> dict:
 async def set_layer(name: str, color: int | None = None, rgb: str | None = None, on: bool | None = None,
                     frozen: bool | None = None, locked: bool | None = None, linetype: str | None = None,
                     lineweight: int | None = None) -> dict:
-    """레이어 생성 또는 수정. null 인자는 건드리지 않는다. color 1~255, lineweight 표준값이나 -3."""
+    """레이어를 만들거나 속성(색·켬·동결·잠금·선종류·선굵기)을 고친다. null 인자는 건드리지 않는다."""
     nm = _name(name, "name")
     aci = None
     if color is not None:
@@ -488,7 +644,7 @@ async def set_layer(name: str, color: int | None = None, rgb: str | None = None,
 
 @_tool
 async def set_active_layer(name: str) -> dict:
-    """새로 그리는 개체가 들어갈 현재 레이어를 정한다. 레이어가 없으면 set_layer가 먼저다."""
+    """새로 그리는 개체가 들어갈 현재 레이어를 정한다. 없는 레이어는 set_layer로 먼저 만든다."""
     return await _com(link.make_layer_current, _name(name, "name"))
 
 
@@ -497,7 +653,7 @@ async def set_active_layer(name: str) -> dict:
 @_tool
 async def get_entities(layer: str = "", type: str = "", window: list[float] | None = None, space: str = "model",
                        limit: int = 100, start: int = 0) -> dict:
-    """개체의 레이어·색·외곽·삽입점·문자를 쪽 단위로 받는다. layer는 이름 그대로, window = [x1,y1,x2,y2]."""
+    """정확한 레이어 이름·종류·영역으로 고른 개체의 속성(핸들·레이어·색·외곽·삽입점·문자)을 쪽 단위로 돌려준다. 패턴 검색은 find_entities, 개수만은 count_entities."""
     lim, st = _page_args(limit, start)
     win = as_window(window, "window")
     return await _com(link.entities, (layer or "").strip(), _types(type), win, _space(space), lim, st, wait_s=W_LIST)
@@ -507,7 +663,7 @@ async def get_entities(layer: str = "", type: str = "", window: list[float] | No
 async def find_entities(type: str = "", layer: str = "", text: str = "", color: int | None = None,
                         window: list[float] | None = None, space: str = "model", detail: str = "full",
                         limit: int = 1000, start: int = 0) -> dict:
-    """종류·레이어 패턴·문자 패턴·색·영역으로 개체를 고른다. 핸들만 필요하면 detail="brief"."""
+    """종류·레이어 패턴·문자 패턴·색·영역을 조합해 개체를 찾는다. 핸들 목록만 필요하면 detail="brief"로 가볍게. 결과는 쪽 단위(more·next_start)."""
     lim, st = _page_args(limit, start)
     win = as_window(window, "window")
     mode = (detail or "full").strip().lower()
@@ -520,7 +676,7 @@ async def find_entities(type: str = "", layer: str = "", text: str = "", color: 
 
 @_tool
 async def get_entities_by_handles(handles: list[str] | str) -> dict:
-    """이미 아는 핸들 여러 개의 속성을 한 번에 받는다. handles는 배열."""
+    """이미 아는 핸들 여러 개(최대 5000)의 속성을 한 번에 돌려준다. 하나를 자세히 볼 때는 get_entity, 정밀 좌표는 get_geometry."""
     hs = as_handles(handles)
     if not hs or len(hs) > 5000:
         raise ValueError("handles는 1~5000개여야 합니다.")
@@ -529,19 +685,19 @@ async def get_entities_by_handles(handles: list[str] | str) -> dict:
 
 @_tool
 async def get_entity(handle: str) -> dict:
-    """개체 하나의 상세 정보(꼭짓점, 길이, 반지름, 문자 높이, 블록 축척 등)."""
+    """개체 하나의 속성과 상세 정보(선종류·선굵기·보임·외곽·꼭짓점·길이·반지름·블록 축척 등)를 돌려준다. bulge·WCS 정밀 좌표·여러 개의 기하는 get_geometry."""
     return await _com(link.entity, as_handles([handle])[0])
 
 
 @_tool
 async def count_entities(layer: str = "", type: str = "", space: str = "model") -> dict:
-    """개수만 필요할 때. layer는 이름 그대로 일치."""
+    """조건에 맞는 개체 수만 센다(목록 없이 가볍다)."""
     return await _com(link.count, (layer or "").strip(), _types(type), _space(space))
 
 
 @_tool
 async def find_text(text: str, space: str = "model", limit: int = 1000, start: int = 0) -> dict:
-    """주어진 글자가 들어 있는 TEXT·MTEXT를 찾는다(패턴 아님, 대소문자 무시). 화면 이동은 zoom_window로."""
+    """주어진 글자가 들어 있는 TEXT·MTEXT를 찾아 핸들·레이어·위치·내용을 돌려준다(포함 검색, 패턴 아님, 대소문자 무시). 패턴은 find_entities(text=...), 찾은 곳 보기는 zoom_window."""
     if not isinstance(text, str) or text == "":
         raise ValueError("text에 찾을 글자를 주세요.")
     lim, st = _page_args(limit, start)
@@ -550,7 +706,7 @@ async def find_text(text: str, space: str = "model", limit: int = 1000, start: i
 
 @_tool
 async def get_geometry(handles: list[str] | str, vertex_start: int = 0, max_vertices: int = 2000) -> dict:
-    """WCS 정밀 기하: 폴리선 꼭짓점·bulge, 원호, 스플라인, 문자 정렬점, 블록 삽입점."""
+    """정밀 기하를 WCS 좌표로 돌려준다: 폴리선 꼭짓점·bulge, 원·호, 스플라인, 문자 정렬점, 블록 삽입점. 긴 폴리선은 vertex_start로 나눠 읽는다."""
     hs = as_handles(handles)
     if not hs or len(hs) > 5000:
         raise ValueError("handles는 1~5000개여야 합니다.")
@@ -561,13 +717,13 @@ async def get_geometry(handles: list[str] | str, vertex_start: int = 0, max_vert
 
 @_tool
 async def get_xrefs(max_refs: int = 50) -> dict:
-    """XREF마다 경로·해결 상태·삽입 위치."""
+    """부착된 XREF마다 파일 경로·해결 상태·삽입 위치를 돌려준다. 읽기만 한다."""
     return await _com(link.xrefs, _int_in(max_refs, "max_refs", 0, 100000), wait_s=W_LIST)
 
 
 @_tool
 async def get_layouts(viewports: bool = True, max_frozen: int = 50, limit: int = 200, start: int = 0) -> dict:
-    """배치 탭 정보와 뷰포트(축척, 모형 쪽 범위, VP 동결 레이어). 뷰포트는 탭 순서로 items에."""
+    """배치 탭 목록과 뷰포트 정보(축척, 모형 쪽 범위, VP 동결 레이어)를 돌려준다. 뷰포트는 탭 순서로 items에 담긴다."""
     lim, st = _page_args(limit, start, 5000)
     mf = _int_in(max_frozen, "max_frozen", 0, 100000)
     return await _com(link.layouts, bool(viewports), mf, lim, st, wait_s=W_LIST)
@@ -577,8 +733,7 @@ async def get_layouts(viewports: bool = True, max_frozen: int = 50, limit: int =
 async def find_text_overlaps(layer: str = "", window: list[float] | None = None, min_ratio: float = 0.0,
                              include_hidden: bool = False, limit: int = 200, start: int = 0,
                              space: str = "model") -> dict:
-    """서로 겹친 문자 쌍을 찾는다(읽기만 함). min_ratio 0~1 = 겹친 넓이 ÷ 작은 문자 넓이. layer는 이름 그대로.
-    space 기본 = 모형, 배치는 그 이름, 모든 공간은 "all"(배치끼리는 비교하지 않음)."""
+    """서로 겹친 문자(TEXT·MTEXT) 쌍을 찾아 위치와 겹침 비율을 돌려준다. 읽기만 한다."""
     lim, st = _page_args(limit, start, 5000)
     win = as_window(window, "window")
     mr = as_float(min_ratio, "min_ratio")
@@ -594,7 +749,7 @@ async def find_text_overlaps(layer: str = "", window: list[float] | None = None,
 async def create_line(start: list[float], end: list[float], layer: str | None = None, color: int | None = None,
                       rgb: str | None = None, linetype: str | None = None, lineweight: int | None = None,
                       space: str = "model") -> dict:
-    """선 1개. 많이 그릴 때는 create_line_batch."""
+    """직선 1개를 그리고 새 핸들을 돌려준다. 여러 개를 그릴 때는 create_line_batch(UNDO 하나)."""
     p1, p2 = as_point(start, "start"), as_point(end, "end")
     if p1 == p2:
         raise ValueError("start와 end가 같습니다. 서로 다른 두 점을 주세요.")
@@ -605,7 +760,7 @@ async def create_line(start: list[float], end: list[float], layer: str | None = 
 async def create_polyline(points: list[list[float]] | str, closed: bool = False, layer: str | None = None,
                           color: int | None = None, rgb: str | None = None, linetype: str | None = None,
                           lineweight: int | None = None, space: str = "model") -> dict:
-    """경량 폴리선. points [[x,y],...] 2개 이상, closed로 닫기."""
+    """경량 폴리선(LWPOLYLINE)을 그린다. 외곽선·단면선처럼 이어진 선에 쓴다. 새 핸들을 돌려준다."""
     pts = as_points(points, "points", 2)
     return await _com(link.put_pline, pts, bool(closed), _look(layer, color, rgb, linetype, lineweight),
                       _space(space))
@@ -615,7 +770,7 @@ async def create_polyline(points: list[list[float]] | str, closed: bool = False,
 async def create_rectangle(corner1: list[float], corner2: list[float], layer: str | None = None,
                            color: int | None = None, rgb: str | None = None, linetype: str | None = None,
                            lineweight: int | None = None, space: str = "model") -> dict:
-    """대각선 두 모서리로 닫힌 4점 폴리선."""
+    """대각선 두 모서리로 닫힌 4점 폴리선 사각형을 그리고 새 핸들을 돌려준다."""
     a, b = as_point(corner1, "corner1"), as_point(corner2, "corner2")
     if a[0] == b[0] or a[1] == b[1]:
         raise ValueError("사각형 가로나 세로가 0입니다. 대각선 두 모서리를 주세요.")
@@ -627,7 +782,7 @@ async def create_rectangle(corner1: list[float], corner2: list[float], layer: st
 async def create_circle(center: list[float], radius: float, layer: str | None = None, color: int | None = None,
                         rgb: str | None = None, linetype: str | None = None, lineweight: int | None = None,
                         space: str = "model") -> dict:
-    """원."""
+    """중심과 반지름으로 원을 그리고 새 핸들을 돌려준다."""
     return await _com(link.put_circle, as_point(center, "center"), as_positive(radius, "radius"),
                       _look(layer, color, rgb, linetype, lineweight), _space(space))
 
@@ -636,7 +791,7 @@ async def create_circle(center: list[float], radius: float, layer: str | None = 
 async def create_arc(center: list[float], radius: float, start_angle: float, end_angle: float,
                      layer: str | None = None, color: int | None = None, rgb: str | None = None,
                      linetype: str | None = None, lineweight: int | None = None, space: str = "model") -> dict:
-    """호. start_angle에서 반시계 방향으로 end_angle까지(단위 °)."""
+    """중심·반지름·시작각·끝각으로 호를 그린다. 시작각에서 반시계 방향으로 끝각까지(°). 새 핸들을 돌려준다."""
     return await _com(link.put_arc, as_point(center, "center"), as_positive(radius, "radius"),
                       as_float(start_angle, "start_angle"), as_float(end_angle, "end_angle"),
                       _look(layer, color, rgb, linetype, lineweight), _space(space))
@@ -646,7 +801,7 @@ async def create_arc(center: list[float], radius: float, start_angle: float, end
 async def create_ellipse(center: list[float], major_end: list[float], ratio: float, layer: str | None = None,
                          color: int | None = None, rgb: str | None = None, linetype: str | None = None,
                          lineweight: int | None = None, space: str = "model") -> dict:
-    """타원. major_end는 중심 기준 장축 벡터 [dx,dy], ratio = 단축/장축 (0~1]."""
+    """중심·장축 벡터·축 비율로 타원을 그리고 새 핸들을 돌려준다."""
     c = as_point(center, "center")
     m = as_point(major_end, "major_end")
     if m[0] == 0 and m[1] == 0 and m[2] == 0:
@@ -662,7 +817,7 @@ async def create_text(text: str, point: list[float], height: float = 2.5, rotati
                       align: str | None = None, layer: str | None = None, color: int | None = None,
                       rgb: str | None = None, linetype: str | None = None, lineweight: int | None = None,
                       space: str = "model") -> dict:
-    """한 줄 문자. align(TL…BR, L, C, R, M)을 주면 point가 그 정렬 기준점."""
+    """한 줄 문자(TEXT)를 쓴다. align을 주면 point가 그 정렬 기준점이 된다. 여러 줄은 create_mtext. 한글은 korean_ok 스타일을 style로."""
     _need_text(text)
     al = None
     if align not in (None, ""):
@@ -680,7 +835,7 @@ async def create_mtext(text: str, point: list[float], height: float = 2.5, width
                        attach: str | None = None, layer: str | None = None, color: int | None = None,
                        rgb: str | None = None, linetype: str | None = None, lineweight: int | None = None,
                        space: str = "model") -> dict:
-    """MTEXT. \\P로 줄을 나누고, attach는 TL~BR, width 0이면 폭 제한 없음."""
+    """여러 줄 문자(MTEXT)를 쓴다. \\P로 줄을 나누고, width로 줄바꿈 폭, attach로 붙임점을 정한다. 새 핸들을 돌려준다."""
     _need_text(text)
     w = as_float(width, "width")
     if w < 0:
@@ -697,14 +852,14 @@ async def create_mtext(text: str, point: list[float], height: float = 2.5, width
 
 @_tool
 async def get_text_styles() -> dict:
-    """문자 스타일별 글꼴과 한글 표시 가능 여부(korean_ok)."""
+    """문자 스타일마다 글꼴과 한글 표시 가능 여부(korean_ok)를 돌려준다. 한글을 쓰기 전에 본다."""
     return await _com(link.text_styles)
 
 
 @_tool
 async def set_text_style(name: str, typeface: str | None = None, font_file: str | None = None,
                          bigfont_file: str | None = None) -> dict:
-    """한글용 스타일 마련. typeface(TTF, 예 "맑은 고딕")와 font_file·bigfont_file(SHX) 가운데 한쪽만."""
+    """문자 스타일을 만들거나 글꼴을 바꾼다(한글용 스타일 마련). typeface(TTF)와 font_file·bigfont_file(SHX) 가운데 한쪽만 준다."""
     nm = _name(name, "name")
     tf = typeface.strip() if isinstance(typeface, str) and typeface.strip() else None
     ff = font_file.strip() if isinstance(font_file, str) and font_file.strip() else None
@@ -721,7 +876,7 @@ async def create_hatch(pattern: str = "SOLID", pattern_scale: float = 1.0, bound
                        boundary_handles: list[str] | str | None = None, layer: str | None = None,
                        color: int | None = None, rgb: str | None = None, linetype: str | None = None,
                        lineweight: int | None = None, space: str = "model") -> dict:
-    """해치. 경계는 boundary(점 3개 이상)나 boundary_handles(앞 것이 바깥, 뒤는 구멍) 중 하나."""
+    """영역을 해치로 채운다. 경계는 점 목록 boundary나 이미 그린 닫힌 개체 boundary_handles(첫째가 바깥, 나머지는 구멍) 중 하나. boundary를 쓰면 닫힌 경계 폴리선도 함께 만들어 boundary_handle로 돌려준다. 새 핸들을 돌려준다."""
     pat = (pattern or "SOLID").strip()
     sc = as_positive(pattern_scale, "pattern_scale")
     st = _look(layer, color, rgb, linetype, lineweight)
@@ -767,7 +922,7 @@ async def create_dimension(p1: list[float], p2: list[float], line_at: list[float
                            text_height: float | None = None, layer: str | None = None, color: int | None = None,
                            rgb: str | None = None, linetype: str | None = None, lineweight: int | None = None,
                            space: str = "model") -> dict:
-    """치수. kind = aligned | horizontal | vertical | rotated(angle °). line_at으로 치수선 위치 지정."""
+    """두 점 사이 선형 치수를 그린다. kind로 정렬·수평·수직·회전을 고르고 line_at으로 치수선 위치를 정한다. 새 핸들을 돌려준다."""
     a, b = as_point(p1, "p1"), as_point(p2, "p2")
     if a[:2] == b[:2]:
         raise ValueError("p1과 p2가 같습니다. 서로 다른 두 점을 주세요.")
@@ -802,7 +957,7 @@ async def create_leader(points: list[list[float]] | str, text: str, text_height:
 async def create_line_batch(lines: list[list[float]] | str, match_handle: str | None = None, layer: str | None = None,
                             color: int | None = None, rgb: str | None = None, linetype: str | None = None,
                             lineweight: int | None = None, space: str = "model") -> dict:
-    """선 최대 1000개를 UNDO 하나로. lines [[x1,y1,x2,y2],...], match_handle은 레이어·공간 본보기."""
+    """선 최대 1000개를 한 번에 그린다(UNDO 하나로 묶임). 새 핸들 목록을 돌려준다. 선 1개는 create_line."""
     arr = json.loads(lines) if isinstance(lines, str) else lines
     if not isinstance(arr, list) or not 1 <= len(arr) <= 1000:
         raise ValueError("선 목록 lines에는 1개부터 1000개까지 넣을 수 있고, 한 선은 네 숫자 배열입니다(배열 안 배열).")
@@ -822,13 +977,13 @@ async def create_line_batch(lines: list[list[float]] | str, match_handle: str | 
 
 @_tool
 async def get_blocks() -> dict:
-    """사용자 블록 정의 목록(익명·배치·XREF 블록 제외)과 개체 수, 기준점."""
+    """사용자 블록 정의 목록(익명·배치·XREF 블록 제외)과 각 블록의 개체 수, 기준점을 돌려준다."""
     return await _com(link.blocks)
 
 
 @_tool
 async def create_block(name: str, base: list[float] = [0, 0]) -> dict:  # noqa: B006 — 읽기만 한다
-    """빈 블록 정의를 만든다. 이름이 이미 있으면 손대지 않고 created=false."""
+    """빈 블록 정의를 만든다. 이름이 이미 있으면 손대지 않고 created=false를 돌려준다."""
     return await _com(link.make_block, _name(name, "name"), as_point(base, "base"))
 
 
@@ -837,7 +992,7 @@ async def insert_block(name: str, point: list[float], scale: list[float] | float
                        rotation: float = 0, layer: str | None = None, color: int | None = None,
                        rgb: str | None = None, linetype: str | None = None, lineweight: int | None = None,
                        space: str = "model") -> dict:
-    """블록 참조 삽입. name은 블록 이름이나 .dwg 경로, scale은 숫자 또는 [x,y,z]."""
+    """블록 참조를 삽입하고 새 핸들을 돌려준다. name은 도면 안 블록 이름이나 .dwg 경로."""
     if not isinstance(name, str) or not name.strip():
         raise ValueError("name에 블록 이름이나 .dwg 경로를 주세요.")
     if isinstance(scale, (list, tuple)):
@@ -855,13 +1010,13 @@ async def insert_block(name: str, point: list[float], scale: list[float] | float
 
 @_tool
 async def get_block_attributes(handle: str) -> dict:
-    """블록 참조에 달린 속성의 태그와 값."""
+    """블록 참조에 달린 속성(ATTRIB)의 태그와 값을 모두 돌려준다. 값을 바꾸려면 set_block_attribute."""
     return await _com(link.block_attributes, as_handles([handle])[0])
 
 
 @_tool
 async def set_block_attribute(handle: str, tag: str, value: str) -> dict:
-    """블록 참조 속성 하나의 값을 고친다(태그는 대소문자 무시)."""
+    """블록 참조 속성 하나의 값을 고친다."""
     if not isinstance(tag, str) or not tag.strip():
         raise ValueError("tag를 주세요. get_block_attributes로 확인할 수 있습니다.")
     return await _com(link.set_attribute, as_handles([handle])[0], tag.strip(), "" if value is None else str(value))
@@ -873,7 +1028,7 @@ async def set_block_attribute(handle: str, tag: str, value: str) -> dict:
 async def modify_entity(handle: str, layer: str | None = None, color: int | None = None, rgb: str | None = None,
                         linetype: str | None = None, lineweight: int | None = None, visible: bool | None = None,
                         text: str | None = None, height: float | None = None, rotation: float | None = None) -> dict:
-    """개체 하나의 레이어·색·선종류·선굵기·보임, 문자 내용·높이, 회전각을 수정. null은 유지."""
+    """개체 하나의 레이어·색·선종류·선굵기·보임, 문자 내용·높이, 문자·블록 회전각을 고친다. null 인자는 그대로 둔다. 위치·크기 변경은 move_/rotate_/scale_entity."""
     h = as_handles([handle])[0]
     st = _look(layer, color, rgb, linetype, lineweight)
     ht = as_positive(height, "height") if height is not None else None
@@ -883,7 +1038,7 @@ async def modify_entity(handle: str, layer: str | None = None, color: int | None
 
 @_tool
 async def delete_entity(handle: str) -> dict:
-    """개체 하나 삭제. 여러 개면 delete_entities."""
+    """개체 하나를 지운다(undo로 되살릴 수 있다). 여러 개는 delete_entities로 UNDO 하나에."""
     return await _com(link.erase, as_handles([handle])[0])
 
 
@@ -894,31 +1049,31 @@ def _delta(v, label="delta"):
 
 @_tool
 async def move_entity(handle: str, delta: list[float]) -> dict:
-    """개체 하나를 [dx,dy] 또는 [dx,dy,dz]만큼 이동."""
+    """개체 하나를 delta만큼 옮긴다. 여러 개는 move_entities."""
     return await _com(link.move, as_handles([handle])[0], _delta(delta))
 
 
 @_tool
 async def copy_entity(handle: str, delta: list[float] = [0, 0]) -> dict:  # noqa: B006
-    """개체 하나를 복제해 delta만큼 떨어진 곳에 둔다. 응답의 handle이 새 개체."""
+    """개체 하나를 복제해 delta만큼 떨어진 곳에 둔다. 응답의 handle이 새 개체. 여러 개는 copy_entities."""
     return await _com(link.copy, as_handles([handle])[0], _delta(delta))
 
 
 @_tool
 async def rotate_entity(handle: str, base: list[float], angle: float) -> dict:
-    """개체 하나를 base 둘레로 회전(°, 반시계 +)."""
+    """개체 하나를 base 둘레로 angle만큼 돌린다(°, 반시계 +)."""
     return await _com(link.rotate, as_handles([handle])[0], as_point(base, "base"), as_float(angle, "angle"))
 
 
 @_tool
 async def scale_entity(handle: str, base: list[float], factor: float) -> dict:
-    """개체 하나를 base 기준으로 factor배(>0)."""
+    """개체 하나를 base 기준으로 factor배 확대·축소한다."""
     return await _com(link.scale, as_handles([handle])[0], as_point(base, "base"), as_positive(factor, "factor"))
 
 
 @_tool
 async def mirror_entity(handle: str, axis_p1: list[float], axis_p2: list[float], keep_source: bool = True) -> dict:
-    """축(axis_p1→axis_p2)에 대칭인 사본을 만든다. keep_source=false면 원본 삭제."""
+    """개체 하나를 대칭축(axis_p1→axis_p2)에 대칭으로 복사하고 새 핸들을 돌려준다. keep_source=false면 원본을 지운다."""
     a, b = as_point(axis_p1, "axis_p1"), as_point(axis_p2, "axis_p2")
     if a[:2] == b[:2]:
         raise ValueError("axis_p1과 axis_p2가 같습니다. 대칭축이 될 서로 다른 두 점을 주세요.")
@@ -927,7 +1082,7 @@ async def mirror_entity(handle: str, axis_p1: list[float], axis_p2: list[float],
 
 @_tool
 async def offset_entity(handle: str, distance: float) -> dict:
-    """선·폴리선·원·호를 distance만큼 띄운 평행 사본. 부호가 방향."""
+    """선·폴리선·원·호를 distance만큼 띄운 평행 사본을 만들고 새 핸들 목록을 돌려준다."""
     d = as_float(distance, "distance")
     if d == 0:
         raise ValueError("distance가 0입니다. 띄울 거리를 주세요(부호로 방향).")
@@ -936,7 +1091,7 @@ async def offset_entity(handle: str, distance: float) -> dict:
 
 @_tool
 async def array_linear(handle: str, rows: int = 1, columns: int = 2, row_gap: float = 0, column_gap: float = 0) -> dict:
-    """행×열 직사각 배열. 원본이 첫 칸, row_gap은 y 간격, column_gap은 x 간격."""
+    """개체 하나를 행×열 직사각 배열로 복사한다. 원본이 첫 칸, row_gap은 y 간격, column_gap은 x 간격. 새 핸들 목록을 돌려준다."""
     r = _int_in(rows, "rows", 1, 5000)
     c = _int_in(columns, "columns", 1, 5000)
     copies = r * c - 1
@@ -953,7 +1108,7 @@ async def array_linear(handle: str, rows: int = 1, columns: int = 2, row_gap: fl
 @_tool
 async def array_polar(handle: str, center: list[float], count: int, fill_angle: float = 360,
                       rotate_items: bool = True) -> dict:
-    """center 둘레 원형 배열. count는 원본 포함 2~5000, fill_angle은 펼칠 각(°)."""
+    """개체 하나를 center 둘레로 원형 배열 복사한다. count는 원본 포함 개수, fill_angle은 펼칠 각. 새 핸들 목록을 돌려준다."""
     n = _int_in(count, "count", 2, 5000)
     fa = as_float(fill_angle, "fill_angle")
     if fa == 0 or abs(fa) > 360:
@@ -971,19 +1126,19 @@ def _batch_handles(handles):
 
 @_tool
 async def delete_entities(handles: list[str] | str) -> dict:
-    """여러 개체를 UNDO 하나로 삭제."""
+    """여러 개체(최대 5000)를 UNDO 하나로 지운다. 사용자가 시킨 것이 아니면 먼저 확인받는다."""
     return await _com(link.batch_edit, _batch_handles(handles), "delete", wait_s=W_BATCH)
 
 
 @_tool
 async def move_entities(handles: list[str] | str, delta: list[float]) -> dict:
-    """여러 개체를 같은 delta로 한꺼번에 이동."""
+    """여러 개체(최대 5000)를 같은 delta만큼 UNDO 하나로 옮긴다."""
     return await _com(link.batch_edit, _batch_handles(handles), "move", _delta(delta), wait_s=W_BATCH)
 
 
 @_tool
 async def copy_entities(handles: list[str] | str, delta: list[float] = [0, 0]) -> dict:  # noqa: B006
-    """여러 개체를 한꺼번에 복제·이동. 응답에 원본(from)과 사본(to) 짝."""
+    """여러 개체(최대 5000)를 복제해 delta만큼 떨어진 곳에 둔다(UNDO 하나). 응답에 원본(from)과 사본(to) 핸들 짝."""
     return await _com(link.batch_edit, _batch_handles(handles), "copy", _delta(delta), wait_s=W_BATCH)
 
 
@@ -991,13 +1146,13 @@ async def copy_entities(handles: list[str] | str, delta: list[float] = [0, 0]) -
 
 @_tool
 async def undo(steps: int = 1) -> dict:
-    """직전 작업 취소. view_only=true면 이번 취소는 화면 이동만 되돌린 것."""
+    """직전 작업을 steps 단계만큼 취소한다. 응답의 view_only=true면 이번 취소는 화면 이동만 되돌린 것이다."""
     return await _com(link.undo, _int_in(steps, "steps", 1, 32767))
 
 
 @_tool
 async def redo() -> dict:
-    """방금 undo한 것을 되살린다."""
+    """방금 undo로 취소한 작업을 되살린다."""
     return await _com(link.redo)
 
 
@@ -1005,7 +1160,7 @@ async def redo() -> dict:
 
 @_tool
 async def run_lisp(code: str, timeout_s: float = 60) -> dict:
-    """다른 도구로 안 되는 일만 AutoLISP로. 작도·표기에 쓰기 전에 guide의 [BC 명령 목록](또는 skill_list)에서 같은 일을 하는 BC 명령이 있는지 먼저 본다.
+    """다른 도구로 안 되는 일만 AutoLISP로 실행한다. 작도·표기에 쓰기 전에 guide의 [BC 명령 목록](또는 skill_list)에서 같은 일을 하는 BC 명령이 있는지 먼저 본다.
     출력은 (mcp-out "...") 또는 (mcp-row (list ...))."""
     _lisp_checks(code, "code")
     t = as_float(timeout_s, "timeout_s")
@@ -1035,7 +1190,7 @@ def _one_form(expr):
 
 @_tool
 async def send_command(expr: str) -> dict:
-    """LISP 식 하나를 짧게 평가해 값을 out으로 받는다. '('로 시작해 ')'로 끝나는 한 식만."""
+    """LISP 식 하나를 짧게 평가해 값을 out으로 받는다. '('로 시작해 ')'로 끝나는 한 식만(명령줄 글자 명령은 안 되고, 여러 식은 run_lisp)."""
     s = (expr or "").strip() if isinstance(expr, str) else ""
     if not (s.startswith("(") and s.endswith(")")):
         raise ValueError("expr은 괄호로 시작하고 끝나는 LISP 식 하나여야 합니다. 글자 명령은 완료를 확인할 수 없어 받지 않습니다.")
@@ -1048,8 +1203,7 @@ async def send_command(expr: str) -> dict:
 
 @_tool
 async def cancel_command(force: bool = False) -> dict:
-    """이 서버가 보낸 작업(LISP·명령)이 AutoCAD에 묶여 있을 때 ESC를 넣는다. 대화창이 앞에 있으면 보내지 않음.
-    이 서버의 작업이 없으면 보내지 않는다(사용자나 다른 AI 세션의 작업일 수 있음). force=true는 사용자가 직접 요청했을 때만."""
+    """이 서버가 보낸 작업(LISP·명령)이 AutoCAD에 묶여 있을 때 ESC를 넣는다. 대화창이 앞에 있으면 보내지 않는다. 이 서버의 작업이 없으면 보내지 않는다(사용자나 다른 AI 세션의 작업일 수 있음)."""
     hw = link.main_window()
     info = input_focus(hw)
     out = {"esc_sent": False, "focus": {"class": info["top_class"], "title": info["top_title"]}}
@@ -1072,19 +1226,19 @@ async def cancel_command(force: bool = False) -> dict:
 
 @_tool
 async def capture_view(png_path: str = "") -> dict:
-    """AutoCAD 그리기 영역을 PNG 파일로 찍어 결과를 눈으로 본다. 창 순서는 바뀌지 않음."""
+    """AutoCAD 그리기 영역을 PNG 파일로 찍어 경로를 돌려준다. 작도 결과(글자 크기·겹침)를 눈으로 확인할 때. 창 순서는 바꾸지 않는다."""
     return await _com(link.capture, (png_path or "").strip(), wait_s=60.0)
 
 
 @_tool
 async def zoom_extents() -> dict:
-    """도면 전체를 화면에 맞춘다."""
+    """도면 전체가 보이게 화면을 맞춘다(capture_view 전에 주로 부른다). 개체는 바꾸지 않는다."""
     return await _com(link.zoom_all)
 
 
 @_tool
 async def zoom_window(corner1: list[float], corner2: list[float]) -> dict:
-    """지정한 사각 영역으로 화면을 맞춘다(find_text로 찾은 위치 보기 등)."""
+    """지정한 사각 영역으로 화면을 맞춘다(find_text로 찾은 위치 보기 등). 개체는 바꾸지 않는다."""
     a, b = as_point(corner1, "corner1"), as_point(corner2, "corner2")
     if a[0] == b[0] or a[1] == b[1]:
         raise ValueError("영역의 가로나 세로가 0입니다. 대각선 두 모서리를 주세요.")
@@ -1094,7 +1248,7 @@ async def zoom_window(corner1: list[float], corner2: list[float]) -> dict:
 
 @_tool
 async def regen() -> dict:
-    """활성 뷰포트 재생성. 재생성 자체도 UNDO 한 칸이라 바로 이어 부른 undo는 눈에 띄는 변화가 없을 수 있다."""
+    """활성 뷰포트를 재생성한다. 재생성 자체도 UNDO 한 칸이라 바로 이어 부른 undo는 눈에 띄는 변화가 없을 수 있다."""
     return await _com(link.regen_view)
 
 
@@ -1115,7 +1269,7 @@ async def build_drawing_background(code: str, output_path: str, base_drawing: st
 
 @_tool
 async def skill_list(command: str = "") -> dict:
-    """BC 명령(토목·도면 작업용) 목록. command를 주면 그 명령의 설정 키와 run_args."""
+    """BC 명령(토목·도면 작업용) 94개 목록이나, 특정 명령의 설정 키·기본값·run_args를 돌려준다. skill_run 전에 본다."""
     bc = _bc_cmds()
     rows = await asyncio.to_thread(bc.table)
     if command and command.strip():
@@ -1135,7 +1289,7 @@ async def skill_list(command: str = "") -> dict:
 
 @_tool
 async def skill_open(command: str) -> dict:
-    """BC 명령 설정 창을 띄워 사용자가 직접 값을 고르게 한다."""
+    """BC 명령의 설정 창(별도 창)을 화면에 띄워 사용자가 직접 값을 고르고 실행하게 한다. 값이 정해졌으면 skill_run."""
     if not isinstance(command, str) or not command.strip():
         raise ValueError("command에 BC 명령 이름을 주세요.")
     bc = _bc_cmds()
@@ -1149,9 +1303,8 @@ async def skill_open(command: str) -> dict:
 
 
 @_tool
-async def skill_run(command: str, args: str = "{}", timeout: float = 120) -> dict:
-    """BC 명령을 창 없이 실행. args에는 JSON 객체 글자(키는 skill_list(command)로 확인).
-    설정은 기본값 + args.settings. 사용자가 창에서 저장한 설정·견본·도곽 등록대로 하라고 했을 때만 "use_saved": true."""
+async def skill_run(command: str, args: dict | str = "{}", timeout: float = 120) -> dict:
+    """BC 명령을 창 없이 실행한다. 설정은 기본값 + args.settings이며, 사용자가 창에서 저장한 설정·견본·도곽 등록대로 하라고 했을 때만 args에 "use_saved": true."""
     if not isinstance(command, str) or not command.strip():
         raise ValueError("command에 BC 명령 이름을 주세요.")
     cmd = command.strip().upper()
@@ -1159,13 +1312,14 @@ async def skill_run(command: str, args: str = "{}", timeout: float = 120) -> dic
     # 다중 플롯(MPL)은 장 수만큼 오래 걸리므로 기본 제한을 그대로 두었으면 30분을 준다
     budget = 1800.0 if (cmd == "MPL" and t == 120) else max(30.0, t)
     bc = _bc_cmds()
-    settings = bc.parse_args(args)
-    return await _com(bc.run, link, cmd, settings, budget, wait_s=budget)
+    settings = dict(args) if isinstance(args, dict) else bc.parse_args(args)
+    # 시간 초과 뒤 ESC로 되살리는 데 십여 초가 더 걸리므로 바깥 기다림은 30초 더 길게 둔다(run_lisp와 같다)
+    return await _com(bc.run, link, cmd, settings, budget, wait_s=budget + 30.0)
 
 
 @_tool
 async def bug_report(problem: str = "", command: str = "", error_text: str = "", log_lines: int = 40) -> dict:
-    """같은 도구가 거듭 실패할 때 GitHub Issues용 보고서를 만든다(사용자가 원할 때)."""
+    """같은 도구가 거듭 실패할 때 GitHub Issues에 올릴 보고서(환경·오류·최근 로그)를 만들어 글자와 파일 경로를 돌려준다. 사용자가 원할 때만."""
     n = _int_in(log_lines, "log_lines", 5, 200)
     rpt = _src_module("report")
     env, env_err = None, ""

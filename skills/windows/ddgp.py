@@ -192,7 +192,7 @@ def bed_segments(sec, xl, xr, ybed, cut):
     return segs
 
 
-def build_lisp(sections, table, cfg):
+def build_lisp(sections, table, cfg, hwlm_cfg=None):
     """반환 (LISP, 그린 단면 수, 엑셀에 없는 단면, 값이 모자란 단면 [(측점, 이유)])."""
     s, n, miss, bad = [], 0, [], []
     lay = ls(cfg["레이어"])
@@ -220,7 +220,9 @@ def build_lisp(sections, table, cfg):
                 s.append('(bc:line (list %.10f %.10f 0.0) (list %.10f %.10f 0.0) "%s")' % (a, ybed, b, ybed, blay))
         if made:
             n += 1
-            hcfg = dict(S.load("HWLM", hwlm.DEFAULTS), H축척=cfg["H축척"], V축척=cfg["V축척"], 수면선=cfg["수평선"])
+            # 창에서는 HWLM 창에 저장한 수위 표기 설정을 따르고, MCP(skill_run)는 hwlm_cfg(기본값, use_saved면 저장값)를 넘긴다
+            base = hwlm_cfg if hwlm_cfg is not None else S.load("HWLM", hwlm.DEFAULTS)
+            hcfg = dict(base, H축척=cfg["H축척"], V축척=cfg["V축척"], 수면선=cfg["수평선"])
             hwl, swl = _get(rec, "HWL", ""), _get(rec, "SWL", "")
             if cfg["수위표기"] and hwl is not None:
                 s.append(hwlm.mark_lisp(sec, hwl, hcfg["HWL머리"], hcfg))

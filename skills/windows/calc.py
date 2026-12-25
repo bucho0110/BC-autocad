@@ -108,6 +108,8 @@ def evaluate(expr: str) -> float:
         raise ValueError("식 모양이 맞지 않습니다: %s" % s)
     except ZeroDivisionError:
         raise ValueError("0으로 나눌 수 없습니다")
+    except OverflowError:
+        raise ValueError("계산 값이 너무 큽니다")
 
 
 # ---------------------------------------------------------------- 도면 값

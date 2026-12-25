@@ -4,7 +4,7 @@
 build_rows()는 창 없이도 쓴다(MCP skill_run).
 """
 
-import os
+import csv
 import tkinter as tk
 from tkinter import filedialog
 
@@ -122,9 +122,13 @@ def marks_lisp(marks, cfg) -> str:
 
 
 def write_text(path, rows, sep):
-    with open(path, "w", encoding="utf-8-sig", newline="\r\n") as f:
-        for r in rows:
-            f.write(sep.join(str(x) for x in r) + "\n")
+    """구분 문자로 이은 글 파일. 한 글자 구분이면 csv 규칙으로 쓴다 — 문자 내용에 쉼표·따옴표가 있으면 따옴표로 감싸 열이 밀리지 않게."""
+    with open(path, "w", encoding="utf-8-sig", newline="") as f:
+        if len(sep) == 1:
+            csv.writer(f, delimiter=sep, lineterminator="\r\n").writerows(rows)
+        else:
+            for r in rows:
+                f.write(sep.join(str(x) for x in r) + "\r\n")
 
 
 class Window(ui.BaseWindow):

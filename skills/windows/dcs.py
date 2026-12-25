@@ -56,6 +56,15 @@ def _sta(v, cfg):
     return C.station_to_dist(str(v).strip(), cfg["측점구분"], float(cfg["체인"]))
 
 
+def by_dist(pts):
+    """[(거리, EL)]를 거리 순으로. 같은 거리(옹벽 같은 수직 구간)에서는 그린 순서를 지킨다 —
+    EL까지 비교해 정렬하면 수직 구간의 위아래가 뒤집혀 지그재그 단면이 된다. 오른쪽에서 왼쪽으로 그렸으면 먼저 뒤집는다."""
+    pts = list(pts)
+    if len(pts) > 1 and pts[0][0] > pts[-1][0]:
+        pts.reverse()
+    return sorted(pts, key=lambda p: p[0])
+
+
 def parse_sections(rows, cfg):
     """→ [{dist(누가거리), ground [(중심 기준 거리, EL)], center_el}] 측점 순."""
     form, mode = cfg["횡단형식"], cfg["거리높이"]
@@ -75,7 +84,7 @@ def parse_sections(rows, cfg):
         for sec in secs:
             pts = []
             if form == FORMS[0]:
-                pts = sorted(sec["raw"])
+                pts = by_dist(sec["raw"])
             else:
                 x = zz = None
                 for d, z in sec["raw"]:
@@ -111,7 +120,7 @@ def parse_sections(rows, cfg):
                     zz = (zz + z) if rel_z else z
                     pts.append((sgn * x, zz))
                 side[sgn] = pts
-            pts = sorted(side[-1]) + [(0.0, zc)] + sorted(side[1])
+            pts = by_dist(side[-1]) + [(0.0, zc)] + by_dist(side[1])
             secs.append({"dist": s, "ground": pts, "center_el": zc})
             k = e + 1
     out = [s for s in secs if len(s.get("ground") or []) >= 2]

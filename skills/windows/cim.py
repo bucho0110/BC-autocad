@@ -36,7 +36,7 @@ DEFAULTS = {k: d for k, _l, _t, d, _c in FIELDS}
 
 def parse_rows(rows, cfg):
     """2차원 값 → [(번호, x, y, z, 코드)] (CAD 좌표). 숫자가 아닌 행(머리글)은 건너뛴다."""
-    cols = cfg["열"].split(",")
+    cols = [c.strip().upper() for c in cfg["열"].split(",")]
     out = []
     for r in rows:
         r = list(r) + [None] * (len(cols) - len(r))

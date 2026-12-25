@@ -98,7 +98,7 @@ RUN_SPECS = {
             "{blocks: {도곽 블록 이름: {items: [{name, kind 'box'(영역 문자)|'attr'(도곽 속성)|'abox'(영역 속성 블록), "
             "box [x0,y0,x1,y1](도곽 삽입점·축척·회전 기준 좌표), tag}]}}}), save_registration(선택) → rows(첫 줄 머리, 경로·도곽핸들 열), frames",
     "EMTT": "rows(MPTE rows에서 값만 고친 표 — 경로·도곽핸들 열 필요), registration(MPTE와 같음) → changed, files, skipped "
-            "[[경로, 도곽핸들, 항목, 이유]]. 다른 파일은 저장까지 함(원본은 <이름>.bak, AutoCAD에 열린 다른 도면은 건너뜀)",
+            "[[경로, 도곽핸들, 항목, 이유]]. 다른 파일은 저장까지 함(원본은 <이름>.emtt-날짜-시각.bak, AutoCAD에 열린 다른 도면은 건너뜀)",
     "DTC": "files(선택), registration(MPTE와 같음), settings.번호항목·제목항목·기타항목(등록 항목 이름), insert_point [x,y](선택: 지금 도면에 표) → rows",
     "DDGP": "rows(첫 행은 반드시 한글 머리글 — 열을 이름으로 찾는다: 측점·하상고·좌/우 계획고·하폭·제방폭·제내지경사·제외지경사·호안경사·HWL·SWL·여유고), sample_handles·spec(선택, DCEM과 같음), dry_run(선택)",
 }
@@ -749,10 +749,14 @@ def _run(ctl, cmd: str, a: dict, budget: float) -> dict:
                 sel = '(setq _ss (ssget "_X" (list (cons 0 %s) (cons 410 "Model"))))' % lq(tte.types_for(cfg))
             groups.append(tte.sort_items(tte.parse(ctl.lisp_rows(lib + sel + tte.dump_lisp(cfg), doc=doc, timeout_s=t1)),
                                          cfg["정렬"]))
+        # 표를 먼저 만든다 — 만드는 중에 실패하거나 돌려줄 표가 잘리면 문자를 지우기 전에 멈춰야 내용을 잃지 않는다
+        rows = tte.grid(groups, cfg)
+        if len(rows) > 2000 and cfg["처리"] == tte.AFTER[-1]:
+            raise ValueError("표가 %d행이라 2000행까지만 돌려줄 수 있어, 처리 '%s'를 하면 잘린 문자 내용을 잃습니다. "
+                             "groups·handles로 나눠 부르거나 처리를 바꾸세요. 아무것도 지우지 않았습니다." % (len(rows), cfg["처리"]))
         code = tte.after_lisp([it["handle"] for g in groups for it in g], cfg)
         if code:
             _draw(ctl, doc, lib, code, t1)
-        rows = tte.grid(groups, cfg)
         return {"dwg": doc.Name, "rows": rows[:2000], "row_count": len(rows), "truncated": len(rows) > 2000,
                 "texts": sum(len(g) for g in groups)}
     if cmd == "TTP":
@@ -871,7 +875,8 @@ def _run(ctl, cmd: str, a: dict, budget: float) -> dict:
             body, n, miss = hwlm.build_lisp(secs, hwlm.rows_to_data(a["rows"], cfg), cfg)
         else:
             _need(a, "rows")
-            body, n, miss, bad = ddgp.build_lisp(secs, ddgp.parse_table(a["rows"], cfg), cfg)
+            body, n, miss, bad = ddgp.build_lisp(secs, ddgp.parse_table(a["rows"], cfg), cfg,
+                                                 merged_cfg("HWLM", hwlm.DEFAULTS, None))
             miss = miss + ["%s(%s)" % b for b in bad]
         if body:
             _draw(ctl, doc, lib, body, t1)
@@ -979,7 +984,7 @@ def run_mpl(a: dict) -> dict:
         except Exception as e:  # noqa: BLE001 — 낱장 PDF는 이미 나왔으니 목록은 그대로 돌려준다
             res["merge_error"] = "%s: %s" % (type(e).__name__, e)
     elif ok and a.get("merge"):
-        res["merge_skipped"] = "PDF가 1장이라 합치지 않았습니다."
+        res["merge_skipped"] = "PDF가 1장이라 합치지 않았습니다." if pdfs else "만들어진 PDF가 없어 합치지 않았습니다."
     return res
 
 

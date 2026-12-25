@@ -359,11 +359,11 @@ class DeskThread:
             msg += " 지금 떠 있는 대화창: '%s'." % focus.get("top_title", "")
         return msg
 
-    def _late(self, job, wait_s, ro=False):
+    def _late(self, job, wait_s, ro=False, ran=True):
         if ro:  # 읽기만 하는 일감 — 도면은 바뀌지 않았으니 '반영됐을 수 있다'고 하지 않는다
             return CadBusyError("조회(%s)가 %.0f초 안에 끝나지 않았습니다. 도면은 바뀌지 않았습니다. AutoCAD에 대화창이 떠 있거나 "
                                 "사용자가 명령 중인지 먼저 확인하고, 잠시 뒤 다시 부르세요." % (job.name, wait_s))
-        if job.t0 is None:
+        if not ran:
             return CadBusyError("앞 작업이 끝나지 않아 %.0f초 동안 차례가 오지 않았습니다. 이번 요청은 실행하지 않았으니 "
                                 "잠시 뒤 다시 보내세요." % wait_s)
         return CadBusyError("작업(%s)을 %.0f초 기다렸지만 끝나지 않았습니다. 도면에 이미 반영됐을 수 있으므로 재요청 전에 "
@@ -381,8 +381,13 @@ class DeskThread:
         done, _ = await asyncio.wait({afut}, timeout=wait_s)
         if done:
             return afut.result()
-        afut.cancel()  # 대기열에 남은 일감이면 원본 Future까지 취소되어 실행되지 않는다
-        raise self._late(job, wait_s, _ro)
+        # 원본 Future를 여기서 바로 취소해 '실행 안 함'을 확정한다. afut.cancel()만 부르면 원본 취소가 다음 차례로 미뤄져
+        # 그 사이 작업자가 일감을 꺼내 실행할 수 있다(실행됐는데 '실행하지 않았다'고 알리면 AI가 다시 보내 두 번 그린다).
+        ran = not job.fut.cancel()
+        afut.cancel()
+        if ran and job.fut.done():  # 한도와 거의 같은 때 끝났으면 결과를 그대로 돌려준다
+            return job.fut.result()
+        raise self._late(job, wait_s, _ro, ran)
 
     def call(self, fn, *args, wait_s=90.0, **kw):
         """스레드에서 쓰는 동기판."""
@@ -396,8 +401,10 @@ class DeskThread:
         try:
             return job.fut.result(timeout=wait_s)
         except concurrent.futures.TimeoutError:
-            job.fut.cancel()
-            raise self._late(job, wait_s)
+            ran = not job.fut.cancel()
+            if ran and job.fut.done():
+                return job.fut.result()
+            raise self._late(job, wait_s, ran=ran)
 
 
 # ====== 조회 도우미 LISP

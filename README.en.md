@@ -1,4 +1,4 @@
-# BC-autocad — AutoCAD MCP Server · BC v1.0.0
+# BC-autocad — AutoCAD MCP Server · BC v1.1.0
 
 [![Release](https://img.shields.io/github/v/release/bucho0110/BC-autocad)](https://github.com/bucho0110/BC-autocad/releases/latest)
 [![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D6)](#installation)
@@ -23,7 +23,7 @@ It also ships **94 BC commands** that run directly inside AutoCAD without AI, co
 
 ## Quick install: ask your AI agent
 
-1. Install Python 3.10 or later. On the first installer screen, check **"Add python.exe to PATH"**.
+1. Install Python 3.10 or later (tested on 3.14). On the first installer screen, check **"Add python.exe to PATH"**. Keep the default "tcl/tk and IDLE" option; the BC command dialogs need it.
 2. Start AutoCAD and open a drawing.
 3. Ask your AI agent (Claude Code, Antigravity, or Codex). Git is not required:
    > Download https://github.com/bucho0110/BC-autocad as a ZIP and install it following the README.

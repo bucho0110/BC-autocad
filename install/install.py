@@ -64,6 +64,17 @@ def slash(p):
 
 # ---------------------------------------------------------------- 파이썬
 def make_venv():
+    """전용 가상환경을 만들고 패키지를 넣는다 → 그 python.exe. 실패하면 안내를 내고 None."""
+    try:
+        return _make_venv()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        say("[중요] 가상환경을 만들거나 패키지를 설치하지 못했습니다: %s" % exc)
+        say("  AI 에이전트(MCP 서버를 쓰는 프로그램)와 AutoCAD를 모두 닫고 다시 실행하세요. "
+            "인터넷 연결이 없어도 패키지를 받지 못합니다.")
+        return None
+
+
+def _make_venv():
     venv = os.path.join(DATA, "venv")
     py = os.path.join(venv, "Scripts", "python.exe")
     if os.path.exists(py) and subprocess.run([py, "-c", "import sys"], capture_output=True).returncode != 0:
@@ -79,6 +90,11 @@ def make_venv():
 
 
 def check_python(py):
+    r = subprocess.run([py, "-c", "import tkinter"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        # MCP 작도 도구는 그대로 쓸 수 있으므로 멈추지 않고 알린다
+        say("[중요] 이 파이썬에 tkinter(tcl/tk)가 없어 BC 명령 창과 새 버전 알림이 동작하지 않습니다. python.org 설치 파일을 "
+            "다시 실행해 'Modify'에서 'tcl/tk and IDLE'을 켠 뒤 이 설치를 다시 실행하세요.")
     code = "import mcp, win32com.client, PIL; print('ok')"
     r = subprocess.run([py, "-c", code], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
@@ -148,14 +164,14 @@ def write_bundle_xml():
     """PackageContents.xml — AutoCAD 2021(R24.0) 이상, 도면마다(PerDocument) 켤 때 불러온다.
     2021부터 LISP이 UTF-8 .lsp(LISPSYS=1)와 (open … "utf8")을 지원한다. 2020 이하는 이 둘이 없어 대상에서 뺀다."""
     xml = """<?xml version="1.0" encoding="utf-8"?>
-<ApplicationPackage SchemaVersion="1.0" AppVersion="1.0.0" ProductType="Application" Name="BC AutoCAD"
+<ApplicationPackage SchemaVersion="1.0" AppVersion="1.1.0" ProductType="Application" Name="BC AutoCAD"
     Description="BC 명령(전용 명령 BCFE·BCXY·BCMPL…, 목록 BCHELP)" Author="BC"
     ProductCode="{pc}" UpgradeCode="{uc}">
   <CompanyDetails Name="BC" />
   <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R24.0" />
   <Components Description="LISP">
     <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R24.0" />
-    <ComponentEntry AppName="BCAutoCAD" Version="1.0.0" ModuleName="./Contents/bc_autocad.lsp"
+    <ComponentEntry AppName="BCAutoCAD" Version="1.1.0" ModuleName="./Contents/bc_autocad.lsp"
         AppDescription="BC 명령 불러오기" LoadOnCommandInvocation="False" LoadOnAutoCADStartup="True"
         PerDocument="True" />
   </Components>
@@ -388,6 +404,9 @@ def main():
         say("[중요] 파이썬 3.10 이상이 필요합니다(지금 %d.%d). python.org에서 새 버전을 설치한 뒤 다시 실행하세요."
             % sys.version_info[:2])
         return 1
+    if sys.version_info >= (3, 15):
+        say("참고: 파이썬 %d.%d은 아직 확인하지 않은 버전입니다(확인한 버전: 3.14). 패키지 설치가 실패하면 3.14를 설치해 "
+            "다시 실행하세요." % sys.version_info[:2])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--python", help="MCP·창을 돌릴 python.exe (기본: 전용 가상환경이 있으면 그 파이썬, 없으면 지금 이 파이썬)")
     ap.add_argument("--venv", action="store_true")
@@ -405,6 +424,8 @@ def main():
     venv_py = os.path.join(DATA, "venv", "Scripts", "python.exe")
     if a.venv or (a.all and not a.python):
         py = make_venv()
+        if py is None:
+            return 1
     elif not a.python and os.path.exists(venv_py):
         # install.cmd가 만든 가상환경 — --acad·--claude처럼 옵션 하나만 다시 실행해도 같은 파이썬을 쓴다
         py = venv_py

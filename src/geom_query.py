@@ -431,6 +431,9 @@ def _clip(subject, clip):
     return out
 
 
+_MAX_CELLS = 1000  # 상자 하나가 차지할 수 있는 격자 칸 수의 한도
+
+
 def find_overlaps(boxes: list, window=None, min_ratio: float = 0.0) -> tuple:
     """같은 배치 안에서 문자 상자가 겹치는 짝. ratio = 겹친 넓이 / 작은 상자 넓이. 반환 (검사한 문자 수, 짝 목록)."""
     items = []
@@ -448,17 +451,26 @@ def find_overlaps(boxes: list, window=None, min_ratio: float = 0.0) -> tuple:
     # 격자: 칸 크기 = 상자 크기 중앙값의 2배
     sizes = sorted(max(it[2][2] - it[2][0], it[2][3] - it[2][1]) for it in items)
     cell = max(sizes[len(sizes) // 2] * 2.0, 1e-9)
-    grid = {}
+    grid, big = {}, []
     for i, it in enumerate(items):
         bb = it[2]
-        for gx in range(int(math.floor(bb[0] / cell)), int(math.floor(bb[2] / cell)) + 1):
-            for gy in range(int(math.floor(bb[1] / cell)), int(math.floor(bb[3] / cell)) + 1):
+        gx0, gx1 = int(math.floor(bb[0] / cell)), int(math.floor(bb[2] / cell))
+        gy0, gy1 = int(math.floor(bb[1] / cell)), int(math.floor(bb[3] / cell))
+        # 다른 문자보다 훨씬 큰 상자(축척이 다른 도곽 제목 등)는 칸 수백만 개에 넣지 않고 따로 모두와 비교한다
+        if (gx1 - gx0 + 1) * (gy1 - gy0 + 1) > _MAX_CELLS:
+            big.append(i)
+            continue
+        for gx in range(gx0, gx1 + 1):
+            for gy in range(gy0, gy1 + 1):
                 grid.setdefault((it[0]["layout"], gx, gy), []).append(i)
+    groups = list(grid.values())
+    for i in big:
+        groups.append([i] + [j for j in range(len(items)) if j != i and items[j][0]["layout"] == items[i][0]["layout"]])
     seen, pairs = set(), []
-    for ids in grid.values():
+    for ids in groups:
         for x in range(len(ids)):
             for y in range(x + 1, len(ids)):
-                i, j = ids[x], ids[y]
+                i, j = min(ids[x], ids[y]), max(ids[x], ids[y])
                 if (i, j) in seen:
                     continue
                 seen.add((i, j))

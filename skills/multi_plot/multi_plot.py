@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # Copyright © 2026 BUCHO — BUCHO 무료 공개 라이선스 (https://github.com/bucho0110/BC-autocad)
 """
-CAD Multi Plotter (다중 플롯 유틸리티) - BC v1.0.0 (MCP 패키지 버전과 같게)
+CAD Multi Plotter (다중 플롯 유틸리티) - BC v1.1.0 (MCP 패키지 버전과 같게)
 =========================================================
 오토캐드(AutoCAD) 및 호환 CAD에서 모형(Model) 공간의 다중 도곽(블록·사각 폴리라인·수동 영역)을
 자동 인식·정렬하여 일괄 PDF 변환 또는 프린터로 다중 출력하는 독립 GUI 도구입니다.
@@ -761,6 +761,7 @@ class AutoCADPlotBridge:
         os.makedirs(output_dir, exist_ok=True)
         generated_pdfs = []
         resize_failed = []
+        missing = []
         total = len(frames)
 
         for idx, frame in enumerate(frames, start=1):
@@ -920,6 +921,8 @@ class AutoCADPlotBridge:
                 logging.error(f"시트 #{idx} 출력 오류: {status_line}")
                 return False, generated_pdfs, f"시트 #{idx} 출력 오류: {status_line[4:]}"
 
+            if is_pdf_output and not os.path.exists(pdf_fullpath):
+                missing.append(f"#{idx}")  # AutoCAD가 OK를 돌려줬는데 파일이 없다 — 조용히 빼지 않고 알린다
             if is_pdf_output and os.path.exists(pdf_fullpath):
                 if use_custom_paper:
                     why = self._resize_pdf_to_custom_mm(pdf_fullpath, custom_paper_w, custom_paper_h, is_landscape)
@@ -928,9 +931,11 @@ class AutoCADPlotBridge:
                 generated_pdfs.append(pdf_fullpath)
 
         msg = f"총 {total}장 다중 출력이 완료되었습니다."
+        if missing:
+            msg += f" 다만 PDF 파일이 만들어지지 않은 {len(missing)}장이 있습니다: " + ", ".join(missing[:20]) + "."
         if resize_failed:
             # 사용자 용지로 못 바꾼 장은 원래 용지 그대로 남았다 — 성공으로 덮지 않고 알린다
-            msg += f" 다만 사용자 용지 변환에 실패한 {len(resize_failed)}장은 원래 용지 그대로입니다: " + "; ".join(resize_failed[:5])
+            msg += f" {'또' if missing else '다만'} 사용자 용지 변환에 실패한 {len(resize_failed)}장은 원래 용지 그대로입니다: " + "; ".join(resize_failed[:5])
         return True, generated_pdfs, msg
 
 

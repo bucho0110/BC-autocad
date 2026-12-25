@@ -187,9 +187,12 @@ def _code_items(code):
     return items
 
 
-_LOADERS = frozenset(("appload", "arxload", "load", "vl-load-all", "vl-vbaload", "vl-vbarun"))
-# 화면 선택 · get 계열 입력 · 명령 실행 순으로 묶었다
+# 멈춤 방지용 검사다(보안 경계가 아니다). run_lisp는 도면을 바꿀 수 있는 도구로 분류해 둔다.
+_LOADERS = frozenset(("appload", "arxload", "autoarxload", "autoload", "load", "vl-load-all", "vl-vbaload", "vl-vbarun",
+                      "vla-loadarx", "vla-loaddvb", "vla-runmacro"))
+# 화면 선택 · 대화창 · get 계열 입력 · 명령 실행 순으로 묶었다
 _WAITERS = frozenset(("entsel", "grread", "nentsel", "nentselp",
+                      "alert", "new_dialog", "start_dialog", "acad_colordlg", "acad_truecolordlg",
                       "getangle", "getcorner", "getdist", "getfiled", "getint", "getkword", "getorient",
                       "getpoint", "getreal", "getstring",
                       "command", "command-s", "vl-cmdf", "vla-sendcommand", "vla-postcommand"))
@@ -263,9 +266,20 @@ def ensure_no_wait(code):
         shape, val = args[0]
         if shape == "str":
             mode = val[1:-1] if len(val) >= 2 else val
-            mode = mode.replace("_", "").replace(":", "").upper()
-            if not any(c in "XPLIAWCF" for c in mode):
+            # ':' 뒤는 보조 모드(:L 잠긴 레이어 빼기, :S 하나만 등)다. 주 모드는 ':' 앞에서 '_'·'+'·'.'을 뗀 것
+            main = mode.split(":")[0].replace("_", "").replace("+", "").replace(".", "").upper()
+            # 모드 뒤 인자 가운데 필터 목록('(...)·(list (cons ...)))은 점이 아니다
+            npts = sum(1 for sh, v in args[1:] if not (sh == "qlist" or (
+                sh == "expr" and v[0] == "list" and v[1][0] in ("(", "q"))))
+            if main == "":
+                if npts < 1:
+                    raise ValueError("ssget 모드 %s 는 사람의 선택을 기다립니다." % val + hint)
+            elif main not in ("X", "P", "L", "I", "A", "W", "C", "F", "CP", "WP"):
                 raise ValueError("ssget 모드 %s 는 사람의 선택을 기다립니다." % val + hint)
+            elif main in ("W", "C") and npts < 2:
+                raise ValueError("ssget 모드 %s 에는 두 점이 필요합니다. 점이 없으면 사람의 선택을 기다립니다." % val)
+            elif main in ("F", "CP", "WP") and npts < 1:
+                raise ValueError("ssget 모드 %s 에는 점 목록이 필요합니다. 없으면 사람의 선택을 기다립니다." % val)
         elif shape == "qlist" and len(args) == 1:
             raise ValueError("필터 목록만 준 ssget은 사람의 선택을 기다립니다." + hint)
         elif shape == "expr" and len(args) == 1:

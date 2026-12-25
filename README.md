@@ -1,4 +1,4 @@
-# BC-autocad — AutoCAD MCP 서버 · BC v1.0.0
+# BC-autocad — AutoCAD MCP 서버 · BC v1.1.0
 
 [![Release](https://img.shields.io/github/v/release/bucho0110/BC-autocad)](https://github.com/bucho0110/BC-autocad/releases/latest)
 [![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D6)](#1-설치-전-확인-사용자ai-공통)
@@ -33,7 +33,7 @@ PC에 AI 에이전트(Claude Code·안티그래비티·Codex)가 설치되어 �
 ## 개요
 
 - 개발자: **BUCHO** · MCP 도구 70개 · BC 명령 94개
-- 버전 **BC v1.0.0**: 정식 버전입니다.
+- 버전 **BC v1.1.0**: 정식 버전입니다.
   버전 정보는 AutoCAD `BCHELP` 대화상자 제목 표시줄에서도 확인할 수 있습니다.
 - 0.x 버전에서 업데이트하는 경우: 기존 패키지 폴더를 삭제하고 새로 내려받은 뒤 `install.cmd`를 다시 실행합니다.
   `git clone`으로 내려받은 폴더는 `git pull`로 갱신되지 않으므로 같은 방법으로 새로 내려받습니다.
@@ -154,7 +154,7 @@ HEC-RAS 결과 파일(`.p01.hdf`)은 에이전트가 직접 읽으며, 이때 `h
 
 | 항목 | 내용 |
 |---|---|
-| **Python** | **Python 3.10 이상을 사전에 직접 설치해야 합니다.** 본 패키지는 Python을 배포하지 않습니다. 공식 웹사이트(https://www.python.org/downloads/)에서 내려받아 설치하며, **설치 첫 화면 하단의 "Add python.exe to PATH" 옵션을 반드시 선택**하십시오. (검증 버전: 3.14) |
+| **Python** | **Python 3.10 이상을 사전에 직접 설치해야 합니다.** 본 패키지는 Python을 배포하지 않습니다. 공식 웹사이트(https://www.python.org/downloads/)에서 내려받아 설치하며, **설치 첫 화면 하단의 "Add python.exe to PATH" 옵션을 반드시 선택**하십시오. 기본으로 선택된 "tcl/tk and IDLE" 옵션은 BC 명령 대화상자에 필요하므로 해제하지 마십시오. (검증 버전: 3.14) |
 | **AutoCAD** | AutoCAD 2021 이상을 지원 대상으로 하며, 동작 검증은 AutoCAD 2023에서 했습니다(다른 버전은 아직 검증하지 않았습니다). 2020 이하는 LISP의 UTF-8 지원이 없어 사용할 수 없습니다. **설치와 사용 시 모두 AutoCAD를 먼저 실행하고 도면을 하나 열어 두어야 합니다.** 본 서버는 AutoCAD를 직접 실행하지 않습니다. |
 | **IntelliCAD 계열 CAD** | COM 이름이 `Icad.Application`인 IntelliCAD 계열 CAD에서도 MCP 도구(7장)를 사용할 수 있습니다. 설치 방법은 같으며, AutoCAD가 없으면 설치 중 AutoCAD 신뢰 경로 설정만 건너뜁니다. AutoCAD와 함께 실행 중이면 AutoCAD에 연결하므로, IntelliCAD 계열 CAD를 사용하려면 환경 변수 `BC_CAD_PROGID`를 `Icad.Application`으로 지정합니다. AutoCAD와 다른 점은 다음과 같습니다. ① `create_leader`는 다중 지시선 대신 MTEXT와 일반 지시선(LEADER)으로 만들며, 화살표 크기는 치수 스타일 값을 따릅니다. ② `run_lisp`가 제한 시간을 넘겨도 Esc로 중단되지 않으므로, 끝나지 않을 수 있는 반복문은 보내지 않습니다. ③ `build_drawing_background`는 화면 없는 AutoCAD가 필요합니다. ④ BC 명령(4장)은 AutoCAD 전용이며 IntelliCAD 계열 CAD에서는 실행되지 않습니다. IntelliCAD 계열 CAD만 실행 중일 때 BC 명령을 호출하면 그 사실을 알리는 오류를 돌려줍니다. 동작 검증은 IntelliCAD 계열 CAD 한 제품에서 했으며, 다른 제품이나 버전에서는 COM 이름·선종류 파일·일부 기능이 다르게 동작할 수 있습니다. |
 | **AI 에이전트** | 자연어로 AutoCAD를 제어하려면 Claude Code, 안티그래비티, Codex 중 하나가 필요합니다(3장 참조). BC 명령(`BCFE`·`BCDSTA`·`BCMPL` 등)만 사용할 경우에는 필요하지 않습니다. |
@@ -186,7 +186,7 @@ HEC-RAS 결과 파일(`.p01.hdf`)은 에이전트가 직접 읽으며, 이때 `h
 - `%LOCALAPPDATA%\bc-autocad\venv`에 전용 가상환경을 만들고 의존 패키지를 설치합니다.
 - AutoCAD 플러그인 번들 폴더를 생성하여, AutoCAD 실행 및 도면 열기 시 `BCFE`·`BCXY`·`BCMPL` 등의 명령이 자동으로 로드되도록 구성합니다.
 - AutoCAD의 신뢰할 수 있는 위치(TRUSTEDPATHS)에 패키지 경로를 추가하여, 최초 로드 시 보안 경고 대화상자가 나타나지 않도록 합니다.
-  AutoCAD가 실행되어 있지 않거나 열린 도면이 없으면 이 단계는 건너뛰고 안내 메시지를 출력합니다. 이 경우 AutoCAD를 실행한 뒤 `install.cmd`를 다시 실행합니다.
+  AutoCAD가 실행되어 있지 않으면 이 단계는 건너뛰고 안내 메시지를 출력합니다. AutoCAD는 실행되어 있지만 열린 도면이 없으면 이 단계를 수행하지 못해 끝에 "[미완료]"로 알립니다. 어느 경우든 AutoCAD를 실행하고 도면을 하나 연 뒤 `install.cmd`를 다시 실행합니다.
 - 이 PC에 설치된 AI 에이전트(Claude Code·안티그래비티·Codex)를 감지하여 모두 등록합니다(3장).
 - 변경 대상 설정 파일은 수정 전에 `%LOCALAPPDATA%\bc-autocad\backup\<날짜_시각>\`에 백업합니다.
 
@@ -207,8 +207,8 @@ python install\install.py --all
 | `--acad` | AutoCAD 신뢰 경로(TRUSTEDPATHS)에 패키지 로드 경로를 추가합니다. 이전 버전에서 '시작하기 세트'에 등록한 항목이 남아 있으면 제거합니다. |
 | `--claude` | Claude Code의 사용자 전역 범위(user scope)에 `bc-autocad`를 등록합니다. `--all` 사용 시 `claude`가 감지된 경우에만 수행합니다. |
 | `--antigravity` | 안티그래비티 CLI 설정과, 존재하는 경우 데스크톱 앱 설정에도 `bc-autocad`를 등록합니다(3장 표). `--all` 사용 시 사용자 폴더에 `.gemini`가 있는 경우에만 수행합니다. |
-| `--codex` | OpenAI Codex 설정(`~/.codex/config.toml`)에 `bc-autocad`를 등록합니다. 다른 설정은 변경하지 않습니다. `--all` 사용 시 `codex`가 감지된 경우에만 수행합니다. |
-| `--venv` | 가상환경을 새로 생성합니다(`--all` 사용 시 `--python`을 지정하지 않으면 자동 수행). |
+| `--codex` | OpenAI Codex 설정(`~/.codex/config.toml`)에 `bc-autocad`를 등록합니다. 다른 설정은 변경하지 않습니다. `--all` 사용 시 `codex` 실행 파일이나 `~/.codex` 폴더(`CODEX_HOME`)가 있는 경우에만 수행합니다. |
+| `--venv` | 전용 가상환경(`%LOCALAPPDATA%\bc-autocad\venv`)을 준비하고 의존 패키지를 설치합니다. 이미 있으면 다시 사용하고, 깨져 있으면 새로 만듭니다(`--all` 사용 시 `--python`을 지정하지 않으면 자동 수행). |
 
 ### 2-3. 새 버전으로 업데이트
 
@@ -316,7 +316,7 @@ AutoCAD 명령줄에서 직접 실행하는 전용 명령입니다.
     AutoCAD는 LISP 명령을 같은 이름의 단축키보다 먼저 실행하므로, 활성화하면 기존 단축키 대신 본 패키지의 명령이 실행됩니다.
   - 활성화·해제는 현재 도면에 즉시 적용됩니다. 이미 열려 있는 다른 도면에는 다시 열 때 적용됩니다.
   - 단축 이름으로 실행하면 명령줄에 `[BC] BCFE`와 같이 실행된 명령을 표시합니다.
-- **모두 활성화**: AutoCAD 명령줄에 `BCON`을 입력합니다. 이 PC에서 이미 사용 중인 이름(AutoCAD 단축키, 다른 LISP)과 겹치는 단축 이름은 건너뛰고, 건너뛴 이름을 명령줄에 표시합니다.
+- **모두 활성화**: AutoCAD 명령줄에 `BCON`을 입력합니다. 이 PC에서 이미 사용 중인 이름(AutoCAD 단축키, 같은 이름의 프로그램 명령, 다른 LISP)과 겹치는 단축 이름은 건너뛰고, 건너뛴 이름을 명령줄에 표시합니다.
   건너뛴 이름은 `BCHELP` 대화상자에서 경고를 확인한 뒤 개별로 활성화할 수 있습니다.
 - **모두 해제(원상 복구)**: AutoCAD 명령줄에 `BCOFF`를 입력합니다. 모든 단축 이름을 해제하고, 기존에 사용하던 같은 이름의 단축키와 LISP를 복원합니다.
 - `BC` 이름을 다른 프로그램이 이미 사용 중이면 해당 이름은 생성하지 않습니다.

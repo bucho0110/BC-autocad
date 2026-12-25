@@ -127,7 +127,8 @@ class LoaderChecks(unittest.TestCase):
     def test_blocked_forms(self):
         for code in ('(load "x.lsp")', '( load "x")', "(mapcar 'load lst)", "(apply (quote load) (list f))",
                      "(apply (function arxload) (list f))", "(vl-load-all f)", "(APPLOAD)", "(vl-vbarun m)",
-                     "(vl-vbaload p)"):
+                     "(vl-vbaload p)", "(vla-loadarx app f)", "(vla-runmacro app m)", "(autoload f lst)",
+                     "(autoarxload f lst)", "(vla-loaddvb app f)"):
             with self.assertRaises(ValueError, msg=code):
                 C.ensure_no_loader(code)
 
@@ -138,7 +139,7 @@ class LoaderChecks(unittest.TestCase):
 
 
 class WaitChecks(unittest.TestCase):
-    WAITERS = ("vl-cmdf", "nentselp", "nentsel", "grread", "getstring", "getreal", "getpoint", "getorient",
+    WAITERS = ("alert", "new_dialog", "start_dialog", "acad_colordlg", "acad_truecolordlg", "vl-cmdf", "nentselp", "nentsel", "grread", "getstring", "getreal", "getpoint", "getorient",
                "getkword", "getint", "getfiled", "getdist", "getcorner", "getangle", "entsel", "command-s", "command")
 
     def test_every_waiter_blocked(self):
@@ -154,10 +155,13 @@ class WaitChecks(unittest.TestCase):
     def test_ssget_modes(self):
         for ok in ('(ssget "_X")', '(ssget "X" (list (cons 0 "LINE")))', '(ssget "_W" p1 p2)', '(ssget "_:L" p1)',
                    '(ssget "_P")', '(ssget "_A")', '(ssget "_I")', '(ssget "_L")', '(ssget "_C" a b)',
-                   '(ssget "_F" pts)', "(ssget p1 p2)", "(ssget pt)"):
+                   '(ssget "_F" pts)', "(ssget p1 p2)", "(ssget pt)", '(ssget "_:L" p1 (list (cons 0 "LINE")))',
+                   '(ssget "_X" (list (cons 0 "LINE")))', '(ssget "_W" p1 p2 (list (cons 0 "LINE")))'):
             C.ensure_no_wait(ok)
         for bad in ("(ssget)", "(ssget '((0 . \"LINE\")))", '(ssget "_:S")', '(ssget ":E")', '(ssget "_+.:S")',
-                    '(ssget (list (cons 0 "LINE")))'):
+                    '(ssget (list (cons 0 "LINE")))', '(ssget "_:L")', '(ssget "_W")', '(ssget "_C" p1)',
+                    '(ssget "_F")', '(ssget "_WP")', "(ssget \"_:L\" '((0 . \"LINE\")))",
+                    '(ssget "_:L" (list (cons 0 "LINE")))', '(ssget "_W" (list (cons 0 "LINE")))'):
             with self.assertRaises(ValueError, msg=bad):
                 C.ensure_no_wait(bad)
 

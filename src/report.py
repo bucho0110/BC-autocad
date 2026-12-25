@@ -124,6 +124,8 @@ def build(command="", problem="", error_text="", acad=None, acad_error="", log_l
     """→ (마크다운 글, 저장한 파일 경로)."""
     from skills.common import settings as S  # noqa: E402 — 맨 위에서 ROOT를 sys.path에 넣었다
     cmd = (command or "").strip().upper()
+    # 파일 이름·설정 경로에는 명령·도구 이름 꼴(영문·숫자·_)일 때만 쓴다('/'·'..'이 섞이면 폴더 밖을 읽거나 저장에 실패한다)
+    key = cmd if re.fullmatch(r"[A-Z0-9_]{1,40}", cmd) else ""
     now = datetime.datetime.now()
     lines = ["## 오류 보고 (BC-autocad)", "",
              "### 무엇이 안 되나요", problem.strip() or "(사용자 설명을 적어 주세요: 무엇을 하려 했고, 무엇이 일어났는지)", "",
@@ -142,9 +144,10 @@ def build(command="", problem="", error_text="", acad=None, acad_error="", log_l
     else:
         lines.append("- AutoCAD: 연결 안 됨(%s)" % (mask(acad_error) or "꺼져 있음"))
     if cmd:
-        lines += ["", "### 명령: %s" % cmd]
-        p = S.path(cmd)
-        if cmd == "MPL":  # 다중 플롯은 설정을 MPL.json에 따로 둔다(skills/multi_plot)
+        lines += ["", "### 명령: %s" % mask(cmd)]
+    if key:
+        p = S.path(key)
+        if key == "MPL":  # 다중 플롯은 설정을 MPL.json에 따로 둔다(skills/multi_plot)
             p = os.path.join(os.path.dirname(p), "MPL.json")
         if os.path.exists(p):
             with open(p, "r", encoding="utf-8-sig", errors="replace") as f:
@@ -156,9 +159,9 @@ def build(command="", problem="", error_text="", acad=None, acad_error="", log_l
     errs = _tail(MCP_LOG, log_lines, errors_only=True)
     if errs:
         lines += ["", "### MCP 로그의 최근 오류 (bc-autocad.log)", "```"] + [mask(x) for x in errs] + ["```"]
-    if cmd:
+    if key:
         # 창 명령은 skill_<명령>.log(skills/launch.py), 다중 플롯은 multi_plot.log에도 쓴다
-        names = ["skill_%s.log" % cmd] + (["multi_plot.log"] if cmd == "MPL" else [])
+        names = ["skill_%s.log" % key] + (["multi_plot.log"] if key == "MPL" else [])
         for name in names:
             wl = _tail(os.path.join(DATA, "logs", name), log_lines)
             if wl:
@@ -169,7 +172,7 @@ def build(command="", problem="", error_text="", acad=None, acad_error="", log_l
     text = "\n".join(lines) + "\n"
     out_dir = os.path.join(DATA, "reports")
     os.makedirs(out_dir, exist_ok=True)
-    path = os.path.join(out_dir, "report_%s%s.md" % (now.strftime("%y%m%d_%H%M%S"), ("_" + cmd) if cmd else ""))
+    path = os.path.join(out_dir, "report_%s%s.md" % (now.strftime("%y%m%d_%H%M%S"), ("_" + key) if key else ""))
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     return text, path
